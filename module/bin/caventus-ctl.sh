@@ -16,15 +16,15 @@ LOCK_FILE="${CAVENTUS_LOCK_FILE:-/data/adb/caventus/recompile.lock}"
 WATCHDOG_PID_FILE="${CAVENTUS_WATCHDOG_PID_FILE:-/data/adb/caventus/watchdog.pid}"
 
 set_defaults() {
-  CONFIG_SCHEMA_VERSION=3
+  CONFIG_SCHEMA_VERSION=4
   ZRAM_SIZE_MB=6144
   ZRAM_ALGO=lz77eh
   MMD_ZRAM_SYNC=1
   ZRAM_RUNTIME_RESIZE=0
   SWAPOFF_HEADROOM_PCT=80
-  VM_SWAPPINESS=70
+  VM_SWAPPINESS=60
   VM_VFS_CACHE_PRESSURE=100
-  VM_WATERMARK_SCALE_FACTOR=55
+  VM_WATERMARK_SCALE_FACTOR=85
   VM_DIRTY_BACKGROUND_RATIO=10
   VM_DIRTY_RATIO=20
   VM_PAGE_CLUSTER=0
@@ -259,6 +259,7 @@ EOF
 mmd.zram.enabled=true
 mmd.zram.size=$_zram_bytes
 mmd.zram.comp_algorithm=$ZRAM_ALGO
+mmd.zram.writeback.huge_idle.enabled=true
 EOF
   fi
 
@@ -437,6 +438,7 @@ apply_live_props() {
     "$_rp" -n mmd.zram.enabled "true" 2>/dev/null || true
     "$_rp" -n mmd.zram.size "$_zram_bytes" 2>/dev/null || true
     "$_rp" -n mmd.zram.comp_algorithm "$ZRAM_ALGO" 2>/dev/null || true
+    "$_rp" -n mmd.zram.writeback.huge_idle.enabled "true" 2>/dev/null || true
   fi
 
   case "$SF_TUNING_MODE" in
@@ -869,7 +871,7 @@ cmd_save_config() {
         ;;
     esac
   done
-  CONFIG_SCHEMA_VERSION=3
+  CONFIG_SCHEMA_VERSION=4
   write_config_file
   sync_system_prop
   apply_live_props
@@ -879,7 +881,7 @@ cmd_save_config() {
 migrate_config_if_needed() {
   [ -f "$CONFIG_ENV" ] || return 0
   is_uint "$CONFIG_SCHEMA_VERSION" || CONFIG_SCHEMA_VERSION=1
-  [ "$CONFIG_SCHEMA_VERSION" -lt 3 ] || return 0
+  [ "$CONFIG_SCHEMA_VERSION" -lt 4 ] || return 0
 
   _old_ver="$CONFIG_SCHEMA_VERSION"
   if [ "$_old_ver" -lt 2 ]; then
@@ -893,11 +895,15 @@ migrate_config_if_needed() {
     [ "$LMKD_SWAP_FREE_LOW_PCT" = "10" ] && LMKD_SWAP_FREE_LOW_PCT=15
     [ "$LMKD_SWAP_UTIL_MAX" = "95" ] && LMKD_SWAP_UTIL_MAX=90
   fi
+  if [ "$_old_ver" -lt 4 ]; then
+    [ "$VM_SWAPPINESS" = "70" ] && VM_SWAPPINESS=60
+    [ "$VM_WATERMARK_SCALE_FACTOR" = "55" ] && VM_WATERMARK_SCALE_FACTOR=85
+  fi
 
-  CONFIG_SCHEMA_VERSION=3
+  CONFIG_SCHEMA_VERSION=4
   write_config_file
   sync_system_prop
-  log_msg "Migrated config.env schema v${_old_ver} -> v3 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, lmkd=${LMKD_PSI_PARTIAL_MS}/${LMKD_PSI_COMPLETE_MS}/${LMKD_THRASHING_LIMIT}/${LMKD_SWAP_FREE_LOW_PCT}%/${LMKD_SWAP_UTIL_MAX}%, rt_diag=${DIAG_DAEMON_ENABLED}/${DIAG_DAEMON_INTERVAL_SEC}s)."
+  log_msg "Migrated config.env schema v${_old_ver} -> v4 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, vm=${VM_SWAPPINESS}/${VM_WATERMARK_SCALE_FACTOR}, lmkd=${LMKD_PSI_PARTIAL_MS}/${LMKD_PSI_COMPLETE_MS}/${LMKD_THRASHING_LIMIT}/${LMKD_SWAP_FREE_LOW_PCT}%/${LMKD_SWAP_UTIL_MAX}%, rt_diag=${DIAG_DAEMON_ENABLED}/${DIAG_DAEMON_INTERVAL_SEC}s)."
 }
 
 cmd_migrate_config() {

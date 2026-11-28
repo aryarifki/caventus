@@ -31,6 +31,7 @@ REQUIRED_SYSTEM_PROPS = {
     "mmd.zram.enabled": "true",
     "mmd.zram.size": "6442450944",
     "mmd.zram.comp_algorithm": "lz77eh",
+    "mmd.zram.writeback.huge_idle.enabled": "true",
 }
 
 
@@ -80,8 +81,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v1.4.3-ci"
-    assert props["versionCode"] == "143"
+    assert props["version"] == "v1.4.4-ci"
+    assert props["versionCode"] == "144"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
 
@@ -188,6 +189,7 @@ export CAVENTUS_DIAG_DIR="{sb}/diag"
 export CAVENTUS_RT_DIR="{sb}/realtime"
 export CAVENTUS_RT_PID_FILE="{sb}/diag-daemon.pid"
 export CAVENTUS_RT_TEST_FAST=1
+export CAVENTUS_RT_NO_DRIFT_HEAL=1
 export CAVENTUS_EXPORT_DIR="{sb}/export"
 export CAVENTUS_PROJECT_EXPORT_DIR="{sb}/proj_export"
 export CAVENTUS_NO_WATCHDOG=1
@@ -195,7 +197,7 @@ export CAVENTUS_NO_DAEMON=1
 mkdir -p "{sb}/proj_export"
 
 sh "{ctl}" init-defaults >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=3$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=4$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -206,10 +208,12 @@ grep -q '^AUTO_BOOT_DIAG=1$' "{sb}/config.env"
 grep -q '^SCHED_PROFILE=stock$' "{sb}/config.env"
 grep -q '^CPU_RATE_PROFILE=stock$' "{sb}/config.env"
 grep -q '^SF_TUNING_MODE=off$' "{sb}/config.env"
-grep -q '^VM_WATERMARK_SCALE_FACTOR=55$' "{sb}/config.env"
+grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
+grep -q '^VM_WATERMARK_SCALE_FACTOR=85$' "{sb}/config.env"
 grep -q '^IO_NR_REQUESTS=128$' "{sb}/config.env"
 grep -q '^mmd.zram.comp_algorithm=lz77eh$' "{sb}/mod/system.prop"
 grep -q '^mmd.zram.size=6442450944$' "{sb}/mod/system.prop"
+grep -q '^mmd.zram.writeback.huge_idle.enabled=true$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.psi_complete_stall_ms=500$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.thrashing_limit=50$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.swap_free_low_percentage=15$' "{sb}/mod/system.prop"
@@ -219,37 +223,46 @@ if grep -q '^ro\\.surface_flinger\\.' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.image-dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 
-# 4b. Schema migration tests (v1->v3 & v2->v3, legacy defaults upgrade vs custom preservation)
+# 4b. Schema migration tests (v1->v4 & v3->v4, legacy defaults upgrade vs custom preservation)
 cat <<'EOF' > "{sb}/config.env"
 ZRAM_SIZE_MB=4096
 ZRAM_ALGO=lz77eh
+VM_SWAPPINESS=70
+VM_WATERMARK_SCALE_FACTOR=55
 LMKD_PSI_COMPLETE_MS=700
 LMKD_THRASHING_LIMIT=80
 LMKD_SWAP_FREE_LOW_PCT=10
 LMKD_SWAP_UTIL_MAX=95
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=3$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=4$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=6144$' "{sb}/config.env"
+grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
+grep -q '^VM_WATERMARK_SCALE_FACTOR=85$' "{sb}/config.env"
 grep -q '^LMKD_PSI_COMPLETE_MS=500$' "{sb}/config.env"
 grep -q '^LMKD_THRASHING_LIMIT=50$' "{sb}/config.env"
 grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
 grep -q '^LMKD_SWAP_UTIL_MAX=90$' "{sb}/config.env"
 grep -q '^mmd.zram.size=6442450944$' "{sb}/mod/system.prop"
+grep -q '^mmd.zram.writeback.huge_idle.enabled=true$' "{sb}/mod/system.prop"
 
 cat <<'EOF' > "{sb}/config.env"
-CONFIG_SCHEMA_VERSION=2
+CONFIG_SCHEMA_VERSION=3
 ZRAM_SIZE_MB=3072
 ZRAM_ALGO=lz77eh
+VM_SWAPPINESS=75
+VM_WATERMARK_SCALE_FACTOR=95
 LMKD_THRASHING_LIMIT=45
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=3$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=4$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=3072$' "{sb}/config.env"
+grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
+grep -q '^VM_WATERMARK_SCALE_FACTOR=95$' "{sb}/config.env"
 grep -q '^LMKD_THRASHING_LIMIT=45$' "{sb}/config.env"
 grep -q '^mmd.zram.size=3221225472$' "{sb}/mod/system.prop"
 

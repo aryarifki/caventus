@@ -4,6 +4,18 @@ Modul **KernelSU** (*overlay-free*, tanpa modifikasi `/system` atau `/vendor`) y
 
 ---
 
+## Pembaruan CI `v1.4.4-ci` (Hasil Analisis 8,2 Jam: VM wm=85/swap=60, `huge_idle`, Auto Anti-Drift & Direct Flashable CI)
+
+> **Catatan:** `v1.4.4-ci` masih merupakan build **khusus CI** (`ci/v1.4.3-realtime-logger`, belum dirilis ke GitHub Releases publik) berdasarkan analisis forensik 8,2 jam (1.859 sampel / 340 snapshot):
+
+1. **Tekan `allocstall` & Kejenuhan Swap (`VM_WATERMARK_SCALE_FACTOR=85`, `VM_SWAPPINESS=60`):** Membangunkan `kswapd0` lebih awal sebelum aplikasi terhenti masuk *direct reclaim* (`15.145 allocstall` di log 8,2 jam) dan meredam kejenuhan zRAM 98% di jam sibuk.
+2. **Aktifkan `mmd.zram.writeback.huge_idle.enabled=true`:** Memungkinkan Android `mmd` memindahkan halaman zRAM tak-terkompresi (`huge_pages`, hingga ~357 MB) ke backing file 1 GB (`/dev/block/loop17`).
+3. **Auto Anti-Drift 5-Menit di Daemon (`rt_heal_sysfs_drift`):** Memulihkan otomatis `sda/queue/read_ahead_kb=256`, `lru_gen/min_ttl_ms=1000`, `vm.watermark_scale_factor`, dan `vm.swappiness` jika di-reset oleh PowerHAL (terdeteksi terjadi di 99,4% snapshot sebelumnya) tanpa menyalakan proses watchdog tambahan.
+4. **Pemolesan `caventus-diag.sh`:** Perbaikan argumen `dumpsys meminfo`, normalisasi laju `THRASH` berbasis `pgmajfault/detik` (`>= 1500/s`), serta ringkasan spam `avc: denied` di `events.log`.
+5. **Direct-Flashable CI Zip:** Artifact CI `caventus-oriole-v1.4.4-ci-flashable` diunggah langsung dari isi `module/` sehingga bisa **langsung di-flash tanpa ekstrak ulang**.
+
+---
+
 ## Pembaruan CI `v1.4.3-ci` (Always-On Realtime Forensic Logger — Build CI)
 
 > **Catatan:** `v1.4.3-ci` adalah build **khusus CI** (`ci/v1.4.3-realtime-logger`, belum dirilis ke GitHub Releases publik) untuk pengumpulan log multi-jam.

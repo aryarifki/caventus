@@ -232,6 +232,18 @@ capture_dmesg_raw() {
   fi
 }
 
+dump_meminfo_compact() {
+  _dmc_n="${1:-25}"
+  command -v dumpsys >/dev/null 2>&1 || return 0
+  dumpsys meminfo 2>/dev/null | awk -v n="$_dmc_n" '
+    NR <= 5 { print; next }
+    /^Total RSS by process:/ { p=1; c=0; print; next }
+    p && /^$/ { p=0; next }
+    p { c++; if (c <= n) print; next }
+    /^(Total RAM:| Free RAM:| Used RAM:| Lost RAM:|     ZRAM:|   Tuning:)/ { print }
+  ' || true
+}
+
 cmd_capture() {
   _dur=15
   _iv=3
@@ -475,8 +487,8 @@ cmd_capture() {
     fi
     if command -v dumpsys >/dev/null 2>&1; then
       echo ""
-      echo "[dumpsys meminfo --short]"
-      dumpsys meminfo --short 2>/dev/null | head -n 65 || echo "(dumpsys meminfo unavailable)"
+      echo "[dumpsys meminfo compact]"
+      dump_meminfo_compact 25
     fi
     echo ""
   } >> "$_out"
@@ -934,14 +946,21 @@ rt_collect_events() {
             ts = s + 0;
           }
           if (ts > (last + 0) || (ts < 0 && (last + 0) < 0)) {
-            lines[++n] = $0;
+            if ($0 ~ /avc:[ ]+denied/) {
+              avc[++na] = $0;
+            } else {
+              norm[++nn] = $0;
+            }
             if (ts > max_ts) max_ts = ts;
           }
         }
         END {
-          start = (n > 80) ? (n - 79) : 1;
-          for (i = start; i <= n; i++) print lines[i];
-          if (n > 0 && max_ts > (last + 0)) {
+          start = (nn > 60) ? (nn - 59) : 1;
+          for (i = start; i <= nn; i++) print norm[i];
+          lim_avc = (na > 5) ? 5 : na;
+          for (i = 1; i <= lim_avc; i++) print avc[i];
+          if (na > 5) printf "[avc_summary] total=%d suppressed=%d\n", na, na - 5;
+          if ((nn + na) > 0 && max_ts > (last + 0)) {
             printf "%.6f\n", max_ts > statef;
             close(statef);
           }
@@ -1007,8 +1026,8 @@ rt_write_anomaly_snapshot() {
       ps -eo pid,rss,s,comm 2>/dev/null | awk 'NR==1{print; next} {print | "sort -k2 -rn | head -n 15"}' || true
     fi
     if command -v dumpsys >/dev/null 2>&1; then
-      echo "[dumpsys meminfo --short]"
-      dumpsys meminfo --short 2>/dev/null | head -n 45 || true
+      echo "[dumpsys meminfo compact]"
+      dump_meminfo_compact 20
     fi
     echo ""
   } >> "$RT_ANOM" 2>/dev/null || true
@@ -1026,6 +1045,63 @@ rt_read_vmstat_tuple() {
     $1=="oom_kill" {oom=$2}
     END { printf "%.0f %.0f %.0f %.0f %.0f %.0f\n", pin+0, pout+0, maj+0, sd+0, (an+0)+(am+0)+(ad+0), oom+0 }
   ' /proc/vmstat 2>/dev/null || echo "0 0 0 0 0 0"
+}
+
+rt_read_cfg_uint() {
+  _rck="$1"
+  _rcd="$2"
+  _rc_val="$_rcd"
+  if [ -r "$CONFIG_ENV" ]; then
+    _rv=$(grep -m1 "^${_rck}=" "$CONFIG_ENV" 2>/dev/null | cut -d= -f2 || true)
+    if is_uint "$_rv"; then
+      _rc_val="$_rv"
+    fi
+  fi
+  printf '%s' "$_rc_val"
+}
+
+rt_heal_sysfs_drift() {
+  [ "${CAVENTUS_RT_NO_DRIFT_HEAL:-0}" = "1" ] && return 0
+  _ht=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
+
+  _t_ra=$(rt_read_cfg_uint IO_READ_AHEAD_KB 256)
+  if [ -r /sys/block/sda/queue/read_ahead_kb ] && [ -w /sys/block/sda/queue/read_ahead_kb ]; then
+    _cur_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb)
+    if [ "$_cur_ra" != "$_t_ra" ]; then
+      for _blk in /sys/block/sd*; do
+        [ -w "$_blk/queue/read_ahead_kb" ] && printf '%s' "$_t_ra" > "$_blk/queue/read_ahead_kb" 2>/dev/null || true
+      done
+      echo "[$_ht] [drift_healed] sda_ra: $_cur_ra -> $_t_ra" >> "$RT_EVENTS" 2>/dev/null || true
+    fi
+  fi
+
+  _t_mglru=$(rt_read_cfg_uint MGLRU_ENABLED 1)
+  _t_ttl=$(rt_read_cfg_uint MGLRU_MIN_TTL_MS 1000)
+  if [ "$_t_mglru" = "1" ] && [ -r /sys/kernel/mm/lru_gen/min_ttl_ms ] && [ -w /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
+    _cur_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms)
+    if [ "$_cur_ttl" != "$_t_ttl" ]; then
+      printf '%s' "$_t_ttl" > /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null || true
+      echo "[$_ht] [drift_healed] mglru_ttl: $_cur_ttl -> $_t_ttl" >> "$RT_EVENTS" 2>/dev/null || true
+    fi
+  fi
+
+  _t_wm=$(rt_read_cfg_uint VM_WATERMARK_SCALE_FACTOR 85)
+  if [ -r /proc/sys/vm/watermark_scale_factor ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
+    _cur_wm=$(read_first_line /proc/sys/vm/watermark_scale_factor)
+    if [ "$_cur_wm" != "$_t_wm" ]; then
+      printf '%s' "$_t_wm" > /proc/sys/vm/watermark_scale_factor 2>/dev/null || true
+      echo "[$_ht] [drift_healed] vm_wm: $_cur_wm -> $_t_wm" >> "$RT_EVENTS" 2>/dev/null || true
+    fi
+  fi
+
+  _t_sw=$(rt_read_cfg_uint VM_SWAPPINESS 60)
+  if [ -r /proc/sys/vm/swappiness ] && [ -w /proc/sys/vm/swappiness ]; then
+    _cur_sw=$(read_first_line /proc/sys/vm/swappiness)
+    if [ "$_cur_sw" != "$_t_sw" ]; then
+      printf '%s' "$_t_sw" > /proc/sys/vm/swappiness 2>/dev/null || true
+      echo "[$_ht] [drift_healed] vm_swappiness: $_cur_sw -> $_t_sw" >> "$RT_EVENTS" 2>/dev/null || true
+    fi
+  fi
 }
 
 cmd_daemon_loop() {
@@ -1047,12 +1123,17 @@ cmd_daemon_loop() {
   _last_anom_epoch=0
   _last_evt_epoch=0
   _last_chk_epoch=$(date +%s 2>/dev/null || echo 0)
+  _last_heal_epoch=$_last_chk_epoch
+  _prev_up_s=$(read_uptime_s)
   _started_ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
 
   while true; do
     _now_epoch=$(date +%s 2>/dev/null || echo 0)
     _now_ts=$(date '+%H:%M:%S' 2>/dev/null || echo "00:00:00")
     _up_s=$(read_uptime_s)
+    _dt_s=$((_up_s - _prev_up_s))
+    [ "$_dt_s" -lt 1 ] && _dt_s=1
+    _prev_up_s=$_up_s
 
     set -- $(awk '
       $1=="MemAvailable:" {ma=$2}
@@ -1112,7 +1193,7 @@ cmd_daemon_loop() {
     _c0_n=${_c0%%/*}; is_uint "$_c0_n" || _c0_n=0
     _c2_n=${_c2%%/*}; is_uint "$_c2_n" || _c2_n=0
     _flags=$(awk -v ma="$_ma_mb" -v su="$_su_mb" -v st="$_st_mb" \
-      -v dm="$_d_maj" -v da="$_d_ast" -v doom="$_d_oom" \
+      -v dm="$_d_maj" -v dt="$_dt_s" -v da="$_d_ast" -v doom="$_d_oom" \
       -v pio="$_p_io" -v pmem="$_p_mem" -v pmemf="$_p_mem_f" \
       -v big="$_big_c" -v c0="$_c0_n" -v c2="$_c2_n" '
       BEGIN {
@@ -1120,7 +1201,7 @@ cmd_daemon_loop() {
         if ((big + 0 >= 72.0) || (c0 + 0 >= 7) || (c2 + 0 >= 11)) f = f ",THERMAL";
         if ((ma + 0 > 0) && (ma + 0 <= 500)) f = f ",LOWMEM";
         if ((st + 0 > 0) && ((su * 100 / st) >= 95)) f = f ",SWAPFULL";
-        if (dm + 0 >= 15000) f = f ",THRASH";
+        if ((dm + 0 >= 15000) && ((dm + 0) / (dt + 0) >= 1500)) f = f ",THRASH";
         if ((pmem + 0 >= 10.0) || (pmemf + 0 >= 3.0)) f = f ",PSI_MEM";
         if (pio + 0 >= 20.0) f = f ",PSI_IO";
         if (da + 0 > 0) f = f ",ALLOCSTALL";
@@ -1149,6 +1230,11 @@ cmd_daemon_loop() {
     if [ $((_now_epoch - _last_chk_epoch)) -ge 600 ]; then
       _last_chk_epoch=$_now_epoch
       rt_write_anomaly_snapshot "CHECKPOINT_10M"
+    fi
+
+    if [ $((_now_epoch - _last_heal_epoch)) -ge 300 ]; then
+      _last_heal_epoch=$_now_epoch
+      rt_heal_sysfs_drift
     fi
 
     if [ "$_samples" -eq 1 ] || [ $((_now_epoch - _last_evt_epoch)) -ge 60 ]; then
@@ -1333,8 +1419,8 @@ cmd_daemon_export() {
     echo "vendor_sched latency_ns=$(read_first_line /proc/vendor_sched/latency_ns) | sda_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb) | mglru_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms)"
     if command -v dumpsys >/dev/null 2>&1; then
       echo ""
-      echo "[dumpsys meminfo --short]"
-      dumpsys meminfo --short 2>/dev/null | head -n 65 || true
+      echo "[dumpsys meminfo compact]"
+      dump_meminfo_compact 25
     fi
     echo ""
     echo "===== SECTION 04: CAPTURED ANOMALY & CHECKPOINT SNAPSHOTS ====="

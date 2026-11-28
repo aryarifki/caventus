@@ -22,14 +22,27 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Read module version
+        id: meta
+        run: |
+          VER=$(grep -m1 '^version=' module/module.prop | cut -d= -f2 | tr -d '\r')
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
       - name: Build flashable zip and verify module
         run: |
           python3 scripts/build_zip.py
           python3 scripts/verify_module.py
 
-      - name: Upload flashable module artifact
+      - name: Upload direct-flashable module zip
         uses: actions/upload-artifact@v4
         with:
-          name: caventus-oriole-module
+          name: caventus-oriole-${{ steps.meta.outputs.version }}-flashable
+          path: module/
+          if-no-files-found: error
+
+      - name: Upload deterministic dist & SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: caventus-oriole-dist-sha256
           path: dist/*
           if-no-files-found: error
