@@ -32,6 +32,9 @@ REQUIRED_SYSTEM_PROPS = {
     "mmd.zram.size": "6442450944",
     "mmd.zram.comp_algorithm": "lz77eh",
     "mmd.zram.writeback.huge_idle.enabled": "true",
+    "persist.traced.enable": "0",
+    "debug.atrace.tags.enableflags": "0",
+    "persist.sys.trace.default": "0",
 }
 
 
@@ -81,8 +84,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v1.4.4-ci"
-    assert props["versionCode"] == "144"
+    assert props["version"] == "v1.5.0-ci"
+    assert props["versionCode"] == "150"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
 
@@ -109,6 +112,7 @@ def check_system_prop() -> None:
 
 def check_shell_unit_tests() -> None:
     ctl = MODULE_DIR / "bin" / "caventus-ctl.sh"
+    guard = MODULE_DIR / "bin" / "caventus-guard.sh"
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmpdir:
         sb = Path(tmpdir)
         (sb / "mod").mkdir()
@@ -116,6 +120,7 @@ def check_shell_unit_tests() -> None:
 set -eu
 cleanup_rt() {{
   sh "{ctl}" diag-daemon-stop >/dev/null 2>&1 || true
+  sh "{guard}" stop >/dev/null 2>&1 || true
 }}
 trap cleanup_rt EXIT INT TERM
 export CAVENTUS_SOURCE_ONLY=1
@@ -160,6 +165,11 @@ validate_config_kv GPU_POWER_POLICY adaptive
 validate_config_kv GPU_DVFS_PERIOD_MS 20
 validate_config_kv SF_TUNING_MODE ptune
 validate_config_kv WATCHDOG_ENABLED 1
+validate_config_kv THERMAL_PROFILE cool
+validate_config_kv DEEPDOZE_MODE gentle
+validate_config_kv DEEPDOZE_GRACE_SEC 45
+validate_config_kv DEEPDOZE_SKIP_CHARGING 1
+validate_config_kv DISABLE_TRACING 1
 validate_config_kv ART_DEX2OAT_FILTER speed-profile
 validate_config_kv ART_BOOT_PROPS 1
 validate_config_kv AUTO_BOOT_DIAG 1
@@ -176,6 +186,9 @@ if validate_config_kv IO_READ_AHEAD_KB 2048 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv IO_NR_REQUESTS 16 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv GPU_DVFS_PERIOD_MS 5 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv SF_TUNING_MODE "ptune; rm" >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv THERMAL_PROFILE invalid >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv DEEPDOZE_MODE invalid >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv DEEPDOZE_GRACE_SEC 5 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv UNKNOWN_KEY 1 >/dev/null 2>&1; then exit 1; fi
 
 # 4. Sandbox init-defaults + save-config + sync_system_prop (ptune, off, mmd_sync, art_boot_props)
@@ -188,6 +201,12 @@ export CAVENTUS_WATCHDOG_PID_FILE="{sb}/watchdog.pid"
 export CAVENTUS_DIAG_DIR="{sb}/diag"
 export CAVENTUS_RT_DIR="{sb}/realtime"
 export CAVENTUS_RT_PID_FILE="{sb}/diag-daemon.pid"
+export CAVENTUS_GUARD_PID_FILE="{sb}/guard.pid"
+export CAVENTUS_GUARD_STATUS_FILE="{sb}/guard.status"
+export CAVENTUS_WHITELIST_FILE="{sb}/doze-whitelist.txt"
+export CAVENTUS_DOZE_STATE_DIR="{sb}/doze-state"
+export CAVENTUS_GUARD_DRY_RUN=1
+export CAVENTUS_GUARD_POLL_SEC=1
 export CAVENTUS_RT_TEST_FAST=1
 export CAVENTUS_RT_NO_DRIFT_HEAL=1
 export CAVENTUS_EXPORT_DIR="{sb}/export"
@@ -197,7 +216,7 @@ export CAVENTUS_NO_DAEMON=1
 mkdir -p "{sb}/proj_export"
 
 sh "{ctl}" init-defaults >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=4$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -209,11 +228,17 @@ grep -q '^SCHED_PROFILE=stock$' "{sb}/config.env"
 grep -q '^CPU_RATE_PROFILE=stock$' "{sb}/config.env"
 grep -q '^SF_TUNING_MODE=off$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
-grep -q '^VM_WATERMARK_SCALE_FACTOR=85$' "{sb}/config.env"
+grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
+grep -q '^THERMAL_PROFILE=balanced$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=gentle$' "{sb}/config.env"
+grep -q '^DEEPDOZE_GRACE_SEC=45$' "{sb}/config.env"
+grep -q '^DEEPDOZE_SKIP_CHARGING=1$' "{sb}/config.env"
+grep -q '^DISABLE_TRACING=1$' "{sb}/config.env"
 grep -q '^IO_NR_REQUESTS=128$' "{sb}/config.env"
 grep -q '^mmd.zram.comp_algorithm=lz77eh$' "{sb}/mod/system.prop"
 grep -q '^mmd.zram.size=6442450944$' "{sb}/mod/system.prop"
 grep -q '^mmd.zram.writeback.huge_idle.enabled=true$' "{sb}/mod/system.prop"
+grep -q '^persist.traced.enable=0$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.psi_complete_stall_ms=500$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.thrashing_limit=50$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.swap_free_low_percentage=15$' "{sb}/mod/system.prop"
@@ -223,7 +248,7 @@ if grep -q '^ro\\.surface_flinger\\.' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.image-dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 
-# 4b. Schema migration tests (v1->v4 & v3->v4, legacy defaults upgrade vs custom preservation)
+# 4b. Schema migration tests (v1->v5, v4->v5 & v3->v5 custom preservation)
 cat <<'EOF' > "{sb}/config.env"
 ZRAM_SIZE_MB=4096
 ZRAM_ALGO=lz77eh
@@ -235,19 +260,33 @@ LMKD_SWAP_FREE_LOW_PCT=10
 LMKD_SWAP_UTIL_MAX=95
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=4$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=6144$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
-grep -q '^VM_WATERMARK_SCALE_FACTOR=85$' "{sb}/config.env"
+grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
+grep -q '^THERMAL_PROFILE=balanced$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=gentle$' "{sb}/config.env"
 grep -q '^LMKD_PSI_COMPLETE_MS=500$' "{sb}/config.env"
 grep -q '^LMKD_THRASHING_LIMIT=50$' "{sb}/config.env"
 grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
 grep -q '^LMKD_SWAP_UTIL_MAX=90$' "{sb}/config.env"
 grep -q '^mmd.zram.size=6442450944$' "{sb}/mod/system.prop"
 grep -q '^mmd.zram.writeback.huge_idle.enabled=true$' "{sb}/mod/system.prop"
+
+cat <<'EOF' > "{sb}/config.env"
+CONFIG_SCHEMA_VERSION=4
+ZRAM_SIZE_MB=6144
+ZRAM_ALGO=lz77eh
+VM_SWAPPINESS=60
+VM_WATERMARK_SCALE_FACTOR=85
+EOF
+sh "{ctl}" migrate-config >/dev/null
+grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
+grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=gentle$' "{sb}/config.env"
 
 cat <<'EOF' > "{sb}/config.env"
 CONFIG_SCHEMA_VERSION=3
@@ -258,7 +297,7 @@ VM_WATERMARK_SCALE_FACTOR=95
 LMKD_THRASHING_LIMIT=45
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=4$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=3072$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
@@ -278,14 +317,16 @@ grep -q '^mmd.zram.size=5368709120$' "{sb}/mod/system.prop"
 grep -q '^ro.surface_flinger.max_frame_buffer_acquired_buffers=6$' "{sb}/mod/system.prop"
 grep -q '^ro.surface_flinger.game_default_frame_rate_override=90$' "{sb}/mod/system.prop"
 
-sh "{ctl}" save-config SF_TUNING_MODE=off MMD_ZRAM_SYNC=0 ART_BOOT_PROPS=0 >/dev/null
+sh "{ctl}" save-config SF_TUNING_MODE=off MMD_ZRAM_SYNC=0 ART_BOOT_PROPS=0 DISABLE_TRACING=0 >/dev/null
 if grep -q '^ro\\.surface_flinger\\.' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^mmd\\.zram\\.' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
+if grep -q '^persist\\.traced\\.enable=' "{sb}/mod/system.prop"; then exit 1; fi
 
-sh "{ctl}" save-config SF_TUNING_MODE=ram_safe MMD_ZRAM_SYNC=1 >/dev/null
+sh "{ctl}" save-config SF_TUNING_MODE=ram_safe MMD_ZRAM_SYNC=1 DISABLE_TRACING=1 >/dev/null
 grep -q '^ro.surface_flinger.clear_slots_with_set_layer_buffer=true$' "{sb}/mod/system.prop"
 grep -q '^mmd.zram.enabled=true$' "{sb}/mod/system.prop"
+grep -q '^persist.traced.enable=0$' "{sb}/mod/system.prop"
 
 # 5. status-json emits valid JSON with all v1.4.0 sections
 sh "{ctl}" status-json > "{sb}/status.json"
@@ -316,13 +357,49 @@ sh "{ctl}" diag-read --tail=20 | grep -q 'AUTOMATED DIAGNOSTIC SUMMARY'
 if sh "{ctl}" diag-read ../config.env >/dev/null 2>&1; then exit 1; fi
 if sh "{ctl}" diag-read /etc/passwd >/dev/null 2>&1; then exit 1; fi
 
-# 7. Sandbox Realtime Logger Daemon lifecycle & multi-hour export tests
+# 7. Sandbox GS101 Guard Daemon hysteresis & lifecycle tests
+[ "$(sh "{guard}" eval-zone balanced Z0 37.4 55 34)" = "Z0" ]
+[ "$(sh "{guard}" eval-zone balanced Z0 37.6 55 34)" = "Z1" ]
+[ "$(sh "{guard}" eval-zone balanced Z1 36.5 55 34)" = "Z1" ]
+[ "$(sh "{guard}" eval-zone balanced Z1 35.9 55 34)" = "Z0" ]
+[ "$(sh "{guard}" eval-zone balanced Z1 40.1 55 34)" = "Z2" ]
+[ "$(sh "{guard}" eval-zone balanced Z2 43.2 55 34)" = "Z3" ]
+[ "$(sh "{guard}" eval-zone balanced Z3 40.9 55 34)" = "Z2" ]
+[ "$(sh "{guard}" eval-zone off Z0 44.0 90 45)" = "OFF" ]
+
+sh "{ctl}" doze-whitelist-list | grep -q '^com\\.whatsapp$'
+sh "{ctl}" doze-whitelist-add com.example.test | grep -q '^ADDED com\\.example\\.test$'
+sh "{ctl}" doze-whitelist-list | grep -q '^com\\.example\\.test$'
+sh "{ctl}" doze-whitelist-remove com.example.test | grep -q '^REMOVED com\\.example\\.test$'
+if sh "{ctl}" doze-whitelist-list | grep -q '^com\\.example\\.test$'; then exit 1; fi
+
+CAVENTUS_GUARD_MOCK_SCREEN=on CAVENTUS_GUARD_MOCK_VSKIN=38.2 CAVENTUS_GUARD_MOCK_BIG=55.0 CAVENTUS_GUARD_MOCK_BATT=34.0 sh "{ctl}" guard-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
+_gw=0
+while ! sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|gentle\\|on\\|Z1\\|' && [ "$_gw" -lt 10 ]; do
+  sleep 0.5
+  _gw=$((_gw + 1))
+done
+sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|gentle\\|on\\|Z1\\|'
+sh "{ctl}" guard-stop | grep -q '^STOPPED$'
+[ ! -f "{sb}/guard.pid" ]
+
+# 8. Sandbox Realtime Logger Daemon lifecycle, 42-col migration & multi-hour export tests
+mkdir -p "{sb}/realtime"
+printf 'ts\\told_col\\n' > "{sb}/realtime/metrics.tsv"
 sh "{ctl}" diag-daemon-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
-sleep 2
+_dw=0
+while [ "$(awk '!/^(ts|#|$)/ {{c++}} END{{print c+0}}' "{sb}/realtime/metrics.tsv" 2>/dev/null)" -lt 1 ] && [ "$_dw" -lt 10 ]; do
+  sleep 0.5
+  _dw=$((_dw + 1))
+done
+test -f "{sb}/realtime/metrics.tsv.v1.prev"
 sh "{ctl}" diag-daemon-status | grep -q '^running|'
 test -s "{sb}/realtime/session.meta"
 test -s "{sb}/realtime/metrics.tsv"
+head -n 1 "{sb}/realtime/metrics.tsv" | grep -q 'vskin_c.*batt_ma.*guard_caps.*flags'
+[ "$(head -n 1 "{sb}/realtime/metrics.tsv" | awk -F '\\t' '{{print NF}}')" -eq 42 ]
 [ "$(wc -l < "{sb}/realtime/metrics.tsv" | tr -d ' ')" -ge 2 ]
+grep -vE '^(ts|#|$)' "{sb}/realtime/metrics.tsv" | head -n 1 | awk -F '\\t' '{{if (NF != 42) exit 1}}'
 sh "{ctl}" diag-daemon-export > "{sb}/rt_export_out.txt"
 grep -q '^SAVED_INTERNAL=' "{sb}/rt_export_out.txt"
 grep -q '^SAVED_EXPORT=' "{sb}/rt_export_out.txt"
@@ -330,6 +407,9 @@ grep -q '^SUMMARY=SAMPLES=' "{sb}/rt_export_out.txt"
 test -s "{sb}/export/latest-caventus-realtime.log"
 for sec in 01 02 03 04 05 06; do
   grep -q "SECTION ${{sec}}:" "{sb}/export/latest-caventus-realtime.log"
+done
+for key in VSKIN_C= THERMAL_ZONES: SCREEN_DOZE: BATTERY_MA:; do
+  grep -q "$key" "{sb}/export/latest-caventus-realtime.log"
 done
 sh "{ctl}" diag-list | grep -q 'caventus-realtime-.*\\.log'
 sh "{ctl}" diag-read --tail=20 | grep -q 'REALTIME TIME-SERIES TELEMETRY'
@@ -342,7 +422,7 @@ sh "{ctl}" diag-daemon-status | grep -q '^stopped|'
             raise AssertionError(f"Shell unit tests failed:\nSTDOUT:{res.stdout}\nSTDERR:{res.stderr}")
 
         status_data = json.loads((sb / "status.json").read_text(encoding="utf-8"))
-        for key in ("device", "ram", "zram", "vm", "thp", "sched", "cpufreq", "io", "gpu", "sf", "lmkd", "art", "watchdog_running", "diag_daemon", "config"):
+        for key in ("device", "ram", "zram", "vm", "thp", "sched", "cpufreq", "io", "gpu", "sf", "lmkd", "art", "watchdog_running", "diag_daemon", "guard", "config"):
             assert key in status_data, f"Missing key {key} in status-json"
         assert status_data["config"]["DIAG_DAEMON_ENABLED"] == 1
         assert status_data["config"]["DIAG_DAEMON_INTERVAL_SEC"] == 10
@@ -356,8 +436,13 @@ sh "{ctl}" diag-daemon-status | grep -q '^stopped|'
         assert status_data["config"]["IO_READ_AHEAD_KB"] == 0
         assert status_data["config"]["SF_TUNING_MODE"] == "ram_safe"
         assert status_data["config"]["MMD_ZRAM_SYNC"] == 1
+        assert status_data["config"]["THERMAL_PROFILE"] == "balanced"
+        assert status_data["config"]["DEEPDOZE_MODE"] == "gentle"
+        assert status_data["config"]["DEEPDOZE_GRACE_SEC"] == 45
+        assert status_data["config"]["DEEPDOZE_SKIP_CHARGING"] == 1
+        assert status_data["config"]["DISABLE_TRACING"] == 1
 
-    print("PASS: shell unit tests (zram, swapoff guard, config validator, sync_system_prop, status-json, diag suite)")
+    print("PASS: shell unit tests (zram, swapoff guard, config validator, guard FSM, 42-col diag, status-json)")
 
 
 def check_zip_artifact(version: str) -> None:
@@ -385,7 +470,7 @@ def check_zip_artifact(version: str) -> None:
         names = set(zf.namelist())
         assert names == expected_entries, f"Zip mismatch: extra={names - expected_entries}, missing={expected_entries - names}"
         assert not any(n.startswith("module/") for n in names), "Zip must not nest under module/"
-        assert not any(n.startswith("system/") for n in names), "Module must remain overlay-free"
+        assert not any(n.startswith("system/") or n.startswith("vendor/") for n in names), "Module must remain overlay-free"
         for info in zf.infolist():
             mode = (info.external_attr >> 16) & 0o777
             if info.filename.endswith(".sh") or info.filename.endswith("update-binary"):

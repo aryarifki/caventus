@@ -13,6 +13,8 @@ const I18N = {
     tile_vm: 'VM Swappiness / MGLRU',
     tile_sched: 'GS101 Sched / CPU',
     tile_iogpu: 'UFS I/O & Mali GPU',
+    tile_thermal: 'Thermal Guard (GS101)',
+    tile_doze: 'DeepDoze & Baterai',
     quick_actions: 'Aksi Cepat',
     quick_actions_desc: 'Jalankan langsung di perangkat tanpa menunggu reboot.',
     qa_compact_title: 'Compact zRAM + Reinit LMKD',
@@ -62,6 +64,21 @@ const I18N = {
     sf_desc: 'Manajemen slot buffer grafis & sinkronisasi HWC (efek penuh setelah reboot).',
     sf_mode_label: 'Mode SurfaceFlinger',
     sf_mode_sub: 'off paling aman saat boot; ram_safe aktifkan clear_slots; ptune +6 FB & ADPF 1KHz',
+    guard_title: 'Thermal Guard & Smart DeepDoze (GS101)',
+    guard_desc: 'Kontrol termal halus (VIRTUAL-SKIN) & DeepDoze ramah notifikasi tanpa overlay vendor.',
+    therm_prof_label: 'Profil Thermal Dinamis',
+    doze_mode_label: 'Mode Smart DeepDoze',
+    doze_mode_sub: 'gentle = Deep Doze + bucket rare (notifikasi chat aman)',
+    doze_grace_label: 'Jeda Masuk DeepDoze (Layar Mati)',
+    doze_grace_sub: 'Tunggu sebelum aktifkan Deep Doze setelah layar mati (default 45s)',
+    doze_skip_chg_title: 'Lewati DeepDoze Saat Mengisi Daya',
+    doze_skip_chg_sub: 'Jaga sinkronisasi latar & dexopt saat charger terpasang',
+    disable_tracing_title: 'Matikan Perfetto / Atrace Telemetry',
+    disable_tracing_sub: 'Hemat CPU & baterai latar (persist.traced.enable=0)',
+    btn_guard_start: 'Start Guard',
+    btn_guard_stop: 'Stop Guard',
+    doze_wl_title: 'Whitelist DeepDoze (/data/adb/caventus/doze-whitelist.txt)',
+    doze_wl_sub: 'Aplikasi di daftar ini tidak dibatasi saat layar mati',
     watchdog_title: 'Sysfs Drift Guard (Watchdog)',
     watchdog_desc: 'Penjaga ringan (shell murni, cek tiap 300s) agar sysctl & GPU/IO tidak di-reset sistem.',
     watchdog_toggle: 'Aktifkan Drift Guard (300s)',
@@ -119,6 +136,8 @@ const I18N = {
     tile_vm: 'VM Swappiness / MGLRU',
     tile_sched: 'GS101 Sched / CPU',
     tile_iogpu: 'UFS I/O & Mali GPU',
+    tile_thermal: 'Thermal Guard (GS101)',
+    tile_doze: 'DeepDoze & Battery',
     quick_actions: 'Quick Actions',
     quick_actions_desc: 'Run directly on the device without rebooting.',
     qa_compact_title: 'Compact zRAM + Reinit LMKD',
@@ -168,6 +187,21 @@ const I18N = {
     sf_desc: 'Graphics buffer slot cleanup & HWC sync (full effect after reboot).',
     sf_mode_label: 'SurfaceFlinger Mode',
     sf_mode_sub: 'off is boot-safe default; ram_safe enables clear_slots; ptune +6 FB & 1KHz ADPF',
+    guard_title: 'Thermal Guard & Smart DeepDoze (GS101)',
+    guard_desc: 'Smooth VIRTUAL-SKIN thermal guard & notification-safe DeepDoze without vendor overlays.',
+    therm_prof_label: 'Dynamic Thermal Profile',
+    doze_mode_label: 'Smart DeepDoze Mode',
+    doze_mode_sub: 'gentle = Deep Doze + rare bucket (chat notifications preserved)',
+    doze_grace_label: 'DeepDoze Entry Delay (Screen Off)',
+    doze_grace_sub: 'Grace wait after screen turns off before Deep Doze (default 45s)',
+    doze_skip_chg_title: 'Skip DeepDoze While Charging',
+    doze_skip_chg_sub: 'Allow background sync & dexopt when charger is plugged in',
+    disable_tracing_title: 'Disable Perfetto / Atrace Telemetry',
+    disable_tracing_sub: 'Save background CPU & battery (persist.traced.enable=0)',
+    btn_guard_start: 'Start Guard',
+    btn_guard_stop: 'Stop Guard',
+    doze_wl_title: 'DeepDoze Whitelist (/data/adb/caventus/doze-whitelist.txt)',
+    doze_wl_sub: 'Packages listed here remain unrestricted when screen is off',
     watchdog_title: 'Sysfs Drift Guard (Watchdog)',
     watchdog_desc: 'Lightweight pure-shell guard (300s interval) to prevent sysctl/GPU/IO reset.',
     watchdog_toggle: 'Enable Drift Guard (300s)',
@@ -356,6 +390,20 @@ function renderTelemetry(data) {
     $('tile-io').textContent = `${data.io?.scheduler || 'mq-deadline'} · ${data.io?.read_ahead_kb || '128'}KB`;
     $('tile-gpu').textContent = `mali: ${data.gpu?.power_policy || 'adaptive'} · ${data.gpu?.dvfs_period_ms || '20'}ms`;
   }
+  const g = data.guard || {};
+  if ($('tile-thermal')) {
+    $('tile-thermal').textContent = `${g.thermal_zone || 'OFF'} · ${g.thermal_profile || 'balanced'}`;
+    $('tile-vskin').textContent = `vskin: ${g.vskin_c || '0.0'}°C · p6: ${g.p6_lim_mhz || '2507'}MHz`;
+  }
+  if ($('tile-doze')) {
+    $('tile-doze').textContent = `${g.doze_mode || 'gentle'} · ${g.doze_state || 'ACTIVE'}`;
+    $('tile-drain').textContent = `${g.batt_ma || '0'}mA · stby ${g.standby_ma_avg || '0'}mA`;
+  }
+  if ($('guard-status-badge')) {
+    $('guard-status-badge').textContent = g.running
+      ? `RUNNING (PID ${g.pid} · ${g.thermal_zone} · bg ${g.bg_uclamp} · ${g.doze_state} · cyc ${g.doze_cycles || 0})`
+      : `STOPPED (${g.thermal_profile || 'balanced'} / ${g.doze_mode || 'gentle'})`;
+  }
   if ($('watchdog-badge')) {
     const wdRun = Boolean(data.watchdog_running);
     $('watchdog-badge').textContent = currentLang === 'id'
@@ -401,6 +449,7 @@ function syncControlsFromDraft() {
     ['IO_READ_AHEAD_KB', v => `${v} KB`],
     ['IO_NR_REQUESTS', v => `${v}`],
     ['GPU_DVFS_PERIOD_MS', v => `${v} ms`],
+    ['DEEPDOZE_GRACE_SEC', v => `${v}s`],
   ];
   sliders.forEach(([key, fmt]) => {
     const input = $(`cfg-${key}`);
@@ -435,6 +484,12 @@ function syncControlsFromDraft() {
   if ($('cfg-WATCHDOG_ENABLED')) {
     $('cfg-WATCHDOG_ENABLED').checked = Number(draftConfig.WATCHDOG_ENABLED) === 1;
   }
+  if ($('cfg-DEEPDOZE_SKIP_CHARGING')) {
+    $('cfg-DEEPDOZE_SKIP_CHARGING').checked = Number(draftConfig.DEEPDOZE_SKIP_CHARGING ?? 1) === 1;
+  }
+  if ($('cfg-DISABLE_TRACING')) {
+    $('cfg-DISABLE_TRACING').checked = Number(draftConfig.DISABLE_TRACING ?? 1) === 1;
+  }
 
   setChipSelection('chips-ZRAM_ALGO', draftConfig.ZRAM_ALGO);
   setChipSelection('chips-THP_MODE', draftConfig.THP_MODE);
@@ -443,6 +498,8 @@ function syncControlsFromDraft() {
   setChipSelection('chips-IO_SCHEDULER', draftConfig.IO_SCHEDULER);
   setChipSelection('chips-GPU_POWER_POLICY', draftConfig.GPU_POWER_POLICY);
   setChipSelection('chips-SF_TUNING_MODE', draftConfig.SF_TUNING_MODE);
+  setChipSelection('chips-THERMAL_PROFILE', draftConfig.THERMAL_PROFILE ?? 'balanced');
+  setChipSelection('chips-DEEPDOZE_MODE', draftConfig.DEEPDOZE_MODE ?? 'gentle');
   setChipSelection('chips-ART_DEX2OAT_FILTER', draftConfig.ART_DEX2OAT_FILTER);
   setChipSelection('chips-RECOMPILE_SCOPE', draftConfig.RECOMPILE_SCOPE);
   setChipSelection('chips-ACTION_MODE', draftConfig.ACTION_MODE);
@@ -469,6 +526,13 @@ function updateSaveDock() {
   }
 }
 
+async function refreshWhitelist() {
+  const box = $('doze-whitelist-box');
+  if (!box) return;
+  const res = await callCtl(['doze-whitelist-list']);
+  box.textContent = (res.stdout || '').trim() || '(empty)';
+}
+
 async function refreshTelemetry() {
   const btn = $('btn-refresh');
   btn.classList.add('spinning');
@@ -476,6 +540,7 @@ async function refreshTelemetry() {
     const res = await callCtl(['status-json']);
     if (res.code === 0 && res.stdout) {
       renderTelemetry(JSON.parse(res.stdout.trim()));
+      await refreshWhitelist();
     } else {
       showSnackbar(res.stderr || 'Failed to read status');
     }
@@ -501,6 +566,7 @@ async function saveAndApplyConfig() {
   const bootPropChanged =
     String(draftConfig.SF_TUNING_MODE) !== String(savedConfig.SF_TUNING_MODE) ||
     String(draftConfig.MMD_ZRAM_SYNC) !== String(savedConfig.MMD_ZRAM_SYNC) ||
+    String(draftConfig.DISABLE_TRACING) !== String(savedConfig.DISABLE_TRACING) ||
     String(draftConfig.ART_BOOT_PROPS) !== String(savedConfig.ART_BOOT_PROPS);
 
   await refreshTelemetry();
@@ -784,6 +850,7 @@ function wireControls() {
     IO_READ_AHEAD_KB: v => `${v} KB`,
     IO_NR_REQUESTS: v => `${v}`,
     GPU_DVFS_PERIOD_MS: v => `${v} ms`,
+    DEEPDOZE_GRACE_SEC: v => `${v}s`,
   };
   Object.entries(sliderFormats).forEach(([key, fmt]) => {
     const input = $(`cfg-${key}`);
@@ -828,6 +895,14 @@ function wireControls() {
     draftConfig.WATCHDOG_ENABLED = e.target.checked ? 1 : 0;
     updateSaveDock();
   });
+  $('cfg-DEEPDOZE_SKIP_CHARGING')?.addEventListener('change', e => {
+    draftConfig.DEEPDOZE_SKIP_CHARGING = e.target.checked ? 1 : 0;
+    updateSaveDock();
+  });
+  $('cfg-DISABLE_TRACING')?.addEventListener('change', e => {
+    draftConfig.DISABLE_TRACING = e.target.checked ? 1 : 0;
+    updateSaveDock();
+  });
 
   // Chip groups bound to config keys
   [
@@ -838,6 +913,8 @@ function wireControls() {
     'IO_SCHEDULER',
     'GPU_POWER_POLICY',
     'SF_TUNING_MODE',
+    'THERMAL_PROFILE',
+    'DEEPDOZE_MODE',
     'ART_DEX2OAT_FILTER',
     'RECOMPILE_SCOPE',
     'ACTION_MODE',
@@ -859,6 +936,40 @@ function wireControls() {
     updateSaveDock();
   });
   $('btn-save-apply').addEventListener('click', saveAndApplyConfig);
+
+  // Guard daemon & DeepDoze whitelist controls
+  $('btn-guard-start')?.addEventListener('click', async () => {
+    const res = await callCtl(['guard-start']);
+    showSnackbar((res.stdout || 'Guard started').trim());
+    await refreshTelemetry();
+  });
+  $('btn-guard-stop')?.addEventListener('click', async () => {
+    const res = await callCtl(['guard-stop']);
+    showSnackbar((res.stdout || 'Guard stopped').trim());
+    await refreshTelemetry();
+  });
+  $('btn-wl-add')?.addEventListener('click', async () => {
+    const inp = $('doze-wl-input');
+    const pkg = (inp?.value || '').trim();
+    if (!pkg) return;
+    const res = await callCtl(['doze-whitelist-add', pkg]);
+    if (res.code === 0) {
+      inp.value = '';
+      await refreshWhitelist();
+    }
+    showSnackbar((res.stdout || res.stderr || pkg).trim());
+  });
+  $('btn-wl-remove')?.addEventListener('click', async () => {
+    const inp = $('doze-wl-input');
+    const pkg = (inp?.value || '').trim();
+    if (!pkg) return;
+    const res = await callCtl(['doze-whitelist-remove', pkg]);
+    if (res.code === 0) {
+      inp.value = '';
+      await refreshWhitelist();
+    }
+    showSnackbar((res.stdout || res.stderr || pkg).trim());
+  });
 
   // Tools
   $('btn-run-recompile').addEventListener('click', runRecompileStream);

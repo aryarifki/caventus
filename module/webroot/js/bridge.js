@@ -31,7 +31,7 @@ let mockState = {
   vm: {
     swappiness: '60',
     vfs_cache_pressure: '100',
-    watermark_scale_factor: '85',
+    watermark_scale_factor: '50',
     dirty_background_ratio: '10',
     dirty_ratio: '20',
     page_cluster: '0',
@@ -97,8 +97,30 @@ let mockState = {
     last_ts: '14:50:12',
     last_flags: 'OK',
   },
+  guard: {
+    running: true,
+    pid: 24210,
+    thermal_profile: 'balanced',
+    doze_mode: 'gentle',
+    screen: 'on',
+    thermal_zone: 'Z0',
+    doze_state: 'ACTIVE',
+    vskin_c: '34.8',
+    quiet_c: '34.5',
+    batt_ma: '-385',
+    batt_pct: '72',
+    standby_ma_avg: '28',
+    standby_ma_min: '12',
+    standby_ma_max: '45',
+    doze_cycles: 3,
+    restricted_cnt: 42,
+    bg_uclamp: 512,
+    p6_lim_mhz: 2507,
+    gpu_max_mhz: 848,
+    last_event: 'guard_started',
+  },
   config: {
-    CONFIG_SCHEMA_VERSION: 4,
+    CONFIG_SCHEMA_VERSION: 5,
     ZRAM_SIZE_MB: 6144,
     ZRAM_ALGO: 'lz77eh',
     MMD_ZRAM_SYNC: 1,
@@ -106,7 +128,7 @@ let mockState = {
     SWAPOFF_HEADROOM_PCT: 80,
     VM_SWAPPINESS: 60,
     VM_VFS_CACHE_PRESSURE: 100,
-    VM_WATERMARK_SCALE_FACTOR: 85,
+    VM_WATERMARK_SCALE_FACTOR: 50,
     VM_DIRTY_BACKGROUND_RATIO: 10,
     VM_DIRTY_RATIO: 20,
     VM_PAGE_CLUSTER: 0,
@@ -123,6 +145,11 @@ let mockState = {
     GPU_DVFS_PERIOD_MS: 20,
     SF_TUNING_MODE: 'off',
     WATCHDOG_ENABLED: 0,
+    THERMAL_PROFILE: 'balanced',
+    DEEPDOZE_MODE: 'gentle',
+    DEEPDOZE_GRACE_SEC: 45,
+    DEEPDOZE_SKIP_CHARGING: 1,
+    DISABLE_TRACING: 1,
     ART_DEX2OAT_FILTER: 'speed-profile',
     ART_MADVISE_MB: 64,
     ART_BOOT_PROPS: 0,
@@ -144,6 +171,16 @@ let mockState = {
     RECOMPILE_SCOPE: 'all',
   },
 };
+
+let mockWhitelist = [
+  'com.whatsapp',
+  'org.telegram.messenger',
+  'com.google.android.gm',
+  'com.google.android.deskclock',
+  'com.google.android.dialer',
+  'com.droidspaces.app',
+  'com.pittvandewitt.viperfx',
+];
 
 let mockLogs = [
   '[2026-11-28 04:55:02] SKIPPED runtime zram0 swapoff (ZRAM_RUNTIME_RESIZE=0): live=3221225472B/lz77eh vs target=4294967296B/lz77eh',
@@ -325,8 +362,39 @@ function handleMockCtl(args) {
     mockState.gpu.dvfs_period_ms = String(mockState.config.GPU_DVFS_PERIOD_MS);
     mockState.sf.mode = mockState.config.SF_TUNING_MODE;
     mockState.watchdog_running = Number(mockState.config.WATCHDOG_ENABLED) === 1;
+    mockState.guard.thermal_profile = mockState.config.THERMAL_PROFILE;
+    mockState.guard.doze_mode = mockState.config.DEEPDOZE_MODE;
     mockLogs.push(`[preview] Saved config (${args.length - 1} keys)`);
     return Promise.resolve({ code: 0, stdout: 'Saved config (preview)', stderr: '' });
+  }
+  if (cmd === 'guard-start') {
+    mockState.guard.running = true;
+    return Promise.resolve({ code: 0, stdout: `STARTED pid=${mockState.guard.pid}`, stderr: '' });
+  }
+  if (cmd === 'guard-stop') {
+    mockState.guard.running = false;
+    return Promise.resolve({ code: 0, stdout: 'STOPPED', stderr: '' });
+  }
+  if (cmd === 'guard-status') {
+    const g = mockState.guard;
+    return Promise.resolve({
+      code: 0,
+      stdout: `${g.running ? 'running' : 'stopped'}|${g.pid}|${g.thermal_profile}|${g.doze_mode}|${g.screen}|${g.thermal_zone}|${g.doze_state}|${g.vskin_c}|${g.quiet_c}|${g.batt_ma}|${g.batt_pct}|${g.standby_ma_avg}|${g.standby_ma_min}|${g.standby_ma_max}|${g.doze_cycles}|${g.restricted_cnt}|${g.bg_uclamp}|${g.p6_lim_mhz}|${g.gpu_max_mhz}|${g.last_event}`,
+      stderr: '',
+    });
+  }
+  if (cmd === 'doze-whitelist-list') {
+    return Promise.resolve({ code: 0, stdout: mockWhitelist.join('\n'), stderr: '' });
+  }
+  if (cmd === 'doze-whitelist-add') {
+    const pkg = args[1] || '';
+    if (pkg && !mockWhitelist.includes(pkg)) mockWhitelist.push(pkg);
+    return Promise.resolve({ code: 0, stdout: `ADDED ${pkg}`, stderr: '' });
+  }
+  if (cmd === 'doze-whitelist-remove') {
+    const pkg = args[1] || '';
+    mockWhitelist = mockWhitelist.filter(p => p !== pkg);
+    return Promise.resolve({ code: 0, stdout: `REMOVED ${pkg}`, stderr: '' });
   }
   if (cmd === 'apply') {
     mockState.vm.swappiness = String(mockState.config.VM_SWAPPINESS);

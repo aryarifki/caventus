@@ -93,6 +93,16 @@
             <span class="stat-tile__value" id="tile-io">—</span>
             <span class="stat-tile__hint" id="tile-gpu">gpu: —</span>
           </div>
+          <div class="stat-tile">
+            <span class="stat-tile__label" data-i18n="tile_thermal">Thermal Guard (GS101)</span>
+            <span class="stat-tile__value" id="tile-thermal">—</span>
+            <span class="stat-tile__hint" id="tile-vskin">vskin: —</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile__label" data-i18n="tile_doze">DeepDoze &amp; Baterai</span>
+            <span class="stat-tile__value" id="tile-doze">—</span>
+            <span class="stat-tile__hint" id="tile-drain">drain: —</span>
+          </div>
         </div>
 
         <div class="section-block">
@@ -363,9 +373,9 @@
                   <span class="m3-row__title">vm.watermark_scale_factor</span>
                   <span class="m3-row__sub" data-i18n="wm_sub">Headroom kswapd sebelum RAM benar-benar sesak</span>
                 </div>
-                <span class="m3-value-pill" id="val-VM_WATERMARK_SCALE_FACTOR">85</span>
+                <span class="m3-value-pill" id="val-VM_WATERMARK_SCALE_FACTOR">50</span>
               </div>
-              <input class="m3-slider" type="range" id="cfg-VM_WATERMARK_SCALE_FACTOR" min="20" max="150" step="5" value="85" />
+              <input class="m3-slider" type="range" id="cfg-VM_WATERMARK_SCALE_FACTOR" min="20" max="150" step="5" value="50" />
             </div>
 
             <div class="m3-row m3-row--stacked">
@@ -547,6 +557,106 @@
                 <button class="m3-chip" data-val="off" type="button">off</button>
                 <button class="m3-chip" data-val="ram_safe" type="button">ram_safe</button>
                 <button class="m3-chip" data-val="ptune" type="button">ptune</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Thermal Guard & Smart DeepDoze (GS101) Section -->
+        <div class="section-block">
+          <div class="section-header">
+            <h3 class="section-title" data-i18n="guard_title">Thermal Guard &amp; Smart DeepDoze (GS101)</h3>
+            <p class="section-desc" data-i18n="guard_desc">Kontrol termal halus (VIRTUAL-SKIN) &amp; DeepDoze ramah notifikasi tanpa overlay vendor.</p>
+          </div>
+          <div class="m3-group">
+            <div class="m3-row m3-row--stacked">
+              <div class="m3-row__top">
+                <div class="m3-icon-badge">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4zm-4-8c0-.55.45-1 1-1s1 .45 1 1h-1v1h1v2h-1v1h1v2h-2V5z"/></svg>
+                </div>
+                <div class="m3-row__content">
+                  <span class="m3-row__title" data-i18n="therm_prof_label">Profil Thermal Dinamis</span>
+                  <span class="m3-row__sub" id="guard-status-badge">Guard: —</span>
+                </div>
+              </div>
+              <div class="chip-row" id="chips-THERMAL_PROFILE">
+                <button class="m3-chip" data-val="off" type="button">off</button>
+                <button class="m3-chip" data-val="balanced" type="button">balanced</button>
+                <button class="m3-chip" data-val="cool" type="button">cool</button>
+                <button class="m3-chip" data-val="performance" type="button">performance</button>
+              </div>
+            </div>
+
+            <div class="m3-row m3-row--stacked">
+              <div class="m3-row__top">
+                <div class="m3-icon-badge m3-icon-badge--tertiary">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M9 2c-1.05 0-2.05.16-3 .46 4.06 1.27 7 5.06 7 9.54 0 4.48-2.94 8.27-7 9.54.95.3 1.95.46 3 .46 5.52 0 10-4.48 10-10S14.52 2 9 2z"/></svg>
+                </div>
+                <div class="m3-row__content">
+                  <span class="m3-row__title" data-i18n="doze_mode_label">Mode Smart DeepDoze</span>
+                  <span class="m3-row__sub" data-i18n="doze_mode_sub">gentle = Deep Doze + bucket rare (notifikasi chat aman)</span>
+                </div>
+              </div>
+              <div class="chip-row" id="chips-DEEPDOZE_MODE">
+                <button class="m3-chip" data-val="off" type="button">off</button>
+                <button class="m3-chip" data-val="gentle" type="button">gentle</button>
+                <button class="m3-chip" data-val="balanced" type="button">balanced</button>
+                <button class="m3-chip" data-val="aggressive" type="button">aggressive</button>
+              </div>
+            </div>
+
+            <div class="m3-row m3-row--stacked">
+              <div class="m3-row__top">
+                <div class="m3-row__content">
+                  <span class="m3-row__title" data-i18n="doze_grace_label">Jeda Masuk DeepDoze (Layar Mati)</span>
+                  <span class="m3-row__sub" data-i18n="doze_grace_sub">Tunggu sebelum aktifkan Deep Doze setelah layar mati (default 45s)</span>
+                </div>
+                <span class="m3-value-pill" id="val-DEEPDOZE_GRACE_SEC">45s</span>
+              </div>
+              <input class="m3-slider" type="range" id="cfg-DEEPDOZE_GRACE_SEC" min="15" max="300" step="15" value="45" />
+            </div>
+
+            <div class="m3-row">
+              <div class="m3-row__content">
+                <span class="m3-row__title" data-i18n="doze_skip_chg_title">Lewati DeepDoze Saat Mengisi Daya</span>
+                <span class="m3-row__sub" data-i18n="doze_skip_chg_sub">Jaga sinkronisasi latar &amp; dexopt saat charger terpasang</span>
+              </div>
+              <label class="m3-switch">
+                <input type="checkbox" id="cfg-DEEPDOZE_SKIP_CHARGING" checked />
+                <span class="m3-switch__track"><span class="m3-switch__thumb"></span></span>
+              </label>
+            </div>
+
+            <div class="m3-row">
+              <div class="m3-row__content">
+                <span class="m3-row__title" data-i18n="disable_tracing_title">Matikan Perfetto / Atrace Telemetry</span>
+                <span class="m3-row__sub" data-i18n="disable_tracing_sub">Hemat CPU &amp; baterai latar (persist.traced.enable=0)</span>
+              </div>
+              <label class="m3-switch">
+                <input type="checkbox" id="cfg-DISABLE_TRACING" checked />
+                <span class="m3-switch__track"><span class="m3-switch__thumb"></span></span>
+              </label>
+            </div>
+
+            <div class="m3-row m3-row--stacked">
+              <div class="btn-row">
+                <button class="btn-pill btn-pill--tonal" id="btn-guard-start" type="button" data-i18n="btn_guard_start">Start Guard</button>
+                <button class="btn-pill btn-pill--error" id="btn-guard-stop" type="button" data-i18n="btn_guard_stop">Stop Guard</button>
+              </div>
+            </div>
+
+            <div class="m3-row m3-row--stacked">
+              <div class="m3-row__top">
+                <div class="m3-row__content">
+                  <span class="m3-row__title" data-i18n="doze_wl_title">Whitelist DeepDoze (/data/adb/caventus/doze-whitelist.txt)</span>
+                  <span class="m3-row__sub" data-i18n="doze_wl_sub">Aplikasi di daftar ini tidak dibatasi saat layar mati</span>
+                </div>
+              </div>
+              <pre class="terminal" id="doze-whitelist-box" style="max-height:110px">Memuat whitelist...</pre>
+              <div class="m3-input-row">
+                <input class="m3-input" type="text" id="doze-wl-input" placeholder="com.example.app" autocomplete="off" />
+                <button class="btn-pill btn-pill--tonal" id="btn-wl-add" type="button" style="min-height:42px;padding:0 14px" data-i18n="btn_add">+</button>
+                <button class="btn-pill btn-pill--error" id="btn-wl-remove" type="button" style="min-height:42px;padding:0 14px" data-i18n="btn_del">-</button>
               </div>
             </div>
           </div>

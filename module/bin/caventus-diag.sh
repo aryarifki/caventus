@@ -15,6 +15,8 @@ LOG_FILE="${CAVENTUS_LOG_FILE:-/data/adb/caventus/caventus.log}"
 DIAG_DIR="${CAVENTUS_DIAG_DIR:-/data/adb/caventus/diag}"
 RT_DIR="${CAVENTUS_RT_DIR:-/data/adb/caventus/realtime}"
 RT_PID_FILE="${CAVENTUS_RT_PID_FILE:-/data/adb/caventus/diag-daemon.pid}"
+GUARD_STATUS_FILE="${CAVENTUS_GUARD_STATUS_FILE:-/data/adb/caventus/guard.status}"
+WHITELIST_FILE="${CAVENTUS_WHITELIST_FILE:-/data/adb/caventus/doze-whitelist.txt}"
 EXPORT_DIR="${CAVENTUS_EXPORT_DIR:-/sdcard/Download/Caventus-Logs}"
 PROJECT_EXPORT_DIR="${CAVENTUS_PROJECT_EXPORT_DIR:-/sdcard/Project}"
 BOOT_LOG="$DIAG_DIR/last-boot.log"
@@ -134,6 +136,74 @@ read_policy_mhz() {
   else
     echo 0
   fi
+}
+
+read_tz_mc() {
+  _target="$1"
+  for _tz in /sys/class/thermal/thermal_zone*; do
+    [ -r "$_tz/type" ] || continue
+    _t=$(cat "$_tz/type" 2>/dev/null || true)
+    if [ "$_t" = "$_target" ]; then
+      _raw=$(cat "$_tz/temp" 2>/dev/null || echo "0")
+      awk -v x="${_raw:-0}" 'BEGIN { if (x ~ /^-?[0-9]+$/) print x; else print 0 }'
+      return 0
+    fi
+  done
+  echo 0
+}
+
+read_vskin_c() {
+  _qi=$(read_tz_mc qi_therm)
+  _gnss=$(read_tz_mc gnss_tcxo_therm)
+  _quiet=$(read_tz_mc quiet_therm)
+  _batt=$(read_tz_mc battery)
+  _usb2=$(read_tz_mc usb_pwr_therm2)
+  _disp=$(read_tz_mc disp_therm)
+  awk -v qi="$_qi" -v gnss="$_gnss" -v quiet="$_quiet" \
+      -v batt="$_batt" -v usb2="$_usb2" -v disp="$_disp" '
+    BEGIN {
+      has = 0; maxv = -9999999;
+      if (qi > 0 || gnss > 0) { v1 = 0.25*qi + 0.75*gnss - 4500.0; if (!has || v1 > maxv) { maxv = v1; has = 1; } }
+      if (qi > 0 || quiet > 0) { v2 = 0.25*qi + 0.75*quiet; if (!has || v2 > maxv) { maxv = v2; has = 1; } }
+      if (qi > 0 || batt > 0) { v3 = 0.22*qi + 0.78*batt - 500.0; if (!has || v3 > maxv) { maxv = v3; has = 1; } }
+      if (disp > 0 && usb2 > 0) { v4 = 0.16*usb2 + 0.84*disp + 1500.0; if (!has || v4 > maxv) { maxv = v4; has = 1; } }
+      if (quiet > 0 && batt > 0) { v5 = 2.15*quiet - 1.15*batt - 2000.0; if (!has || v5 > maxv) { maxv = v5; has = 1; } }
+      if (!has) { printf "0.0"; exit; }
+      printf "%.1f", maxv / 1000.0;
+    }'
+}
+
+read_gpu_mhz() {
+  _gf=$(cat /sys/devices/platform/1c500000.mali/cur_freq 2>/dev/null || echo 0)
+  if is_uint "$_gf" && [ "$_gf" -gt 0 ]; then
+    echo $((_gf / 1000))
+  else
+    echo 0
+  fi
+}
+
+read_batt_ma() {
+  _bc=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null || echo 0)
+  awk -v c="${_bc:-0}" 'BEGIN { if (c ~ /^-?[0-9]+$/) printf "%.0f", c / 1000.0; else printf "0" }'
+}
+
+read_batt_pct() {
+  _bp=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo 0)
+  if is_uint "$_bp"; then
+    echo "$_bp"
+  else
+    echo 0
+  fi
+}
+
+read_guard_kv() {
+  _gk="$1"
+  _gdef="$2"
+  if [ -r "$GUARD_STATUS_FILE" ]; then
+    _gv=$(grep -m1 "^${_gk}=" "$GUARD_STATUS_FILE" 2>/dev/null | cut -d= -f2- || true)
+    [ -n "$_gv" ] && { printf '%s' "$_gv"; return 0; }
+  fi
+  printf '%s' "$_gdef"
 }
 
 safe_getprop() {
@@ -406,6 +476,8 @@ cmd_capture() {
   echo "STAGE=6/13 Reading Thermal Zones & Cooling Throttle State"
   {
     echo "===== SECTION 06: THERMAL ZONES & COOLING THROTTLE STATE ====="
+    echo "virtual_skin=$(read_vskin_c)C | batt_ma=$(read_batt_ma)mA | batt_pct=$(read_batt_pct)% | gpu_cur=$(read_gpu_mhz)MHz"
+    echo "guard: state=$(read_guard_kv state stopped) profile=$(read_guard_kv thermal_profile balanced) zone=$(read_guard_kv thermal_zone OFF) doze=$(read_guard_kv doze_state ACTIVE) screen=$(read_guard_kv screen on) standby_avg=$(read_guard_kv standby_ma_avg 0)mA"
     echo "[thermal_zones]"
     for _tz in /sys/class/thermal/thermal_zone*; do
       [ -r "$_tz/type" ] || continue
@@ -754,7 +826,7 @@ rt_is_running() {
 }
 
 rt_metrics_header() {
-  printf 'ts\tuptime_s\tmem_avail_mb\tmem_free_mb\tcached_mb\tanon_mb\tswap_used_mb\tswap_total_mb\tzram_orig_mb\tzram_compr_mb\tzram_mem_mb\tbd_count\td_pswpin\td_pswpout\td_pgmajfault\td_pgsteal_direct\td_allocstall\td_oom\tpsi_cpu10\tpsi_io10\tpsi_mem10\tpsi_mem_full10\tbig_c\tmid_c\tbatt_c\tcool0\tcool1\tcool2\tp0_mhz\tp4_mhz\tp6_mhz\tflags\n'
+  printf 'ts\tuptime_s\tmem_avail_mb\tmem_free_mb\tcached_mb\tanon_mb\tswap_used_mb\tswap_total_mb\tzram_orig_mb\tzram_compr_mb\tzram_mem_mb\tbd_count\td_pswpin\td_pswpout\td_pgmajfault\td_pgsteal_direct\td_allocstall\td_oom\tpsi_cpu10\tpsi_io10\tpsi_mem10\tpsi_mem_full10\tbig_c\tmid_c\tbatt_c\tcool0\tcool1\tcool2\tp0_mhz\tp4_mhz\tp6_mhz\tquiet_c\tvskin_c\tcool_gpu\tgpu_mhz\tbatt_ma\tbatt_pct\tscreen\ttzone\tdoze\tguard_caps\tflags\n'
 }
 
 rt_file_bytes() {
@@ -856,9 +928,25 @@ rt_write_session_meta() {
     echo ""
     echo "[android properties]"
     if command -v getprop >/dev/null 2>&1; then
-      getprop 2>/dev/null | grep -E '\[(dalvik\.vm\.|pm\.dexopt\.|mmd\.|ro\.lmk\.|persist\.device_config\.lmkd_native\.|sys\.boot_completed|init\.svc\.(mmd|lmkd|artd))' | sort || true
+      getprop 2>/dev/null | grep -E '\[(dalvik\.vm\.|pm\.dexopt\.|mmd\.|ro\.lmk\.|persist\.device_config\.lmkd_native\.|persist\.traced\.|debug\.atrace\.|sys\.boot_completed|init\.svc\.(mmd|lmkd|artd|traced))' | sort || true
     else
       echo "(getprop unavailable in sandbox)"
+    fi
+    echo ""
+    echo "[guard.status]"
+    if [ -r "$GUARD_STATUS_FILE" ]; then
+      cat "$GUARD_STATUS_FILE" 2>/dev/null || true
+    else
+      echo "(no $GUARD_STATUS_FILE)"
+    fi
+    echo ""
+    echo "[doze-whitelist]"
+    if [ -r "$WHITELIST_FILE" ]; then
+      _wl_cnt=$(grep -cvE '^[[:space:]]*(#|$)' "$WHITELIST_FILE" 2>/dev/null || echo 0)
+      echo "count=$_wl_cnt"
+      grep -vE '^[[:space:]]*(#|$)' "$WHITELIST_FILE" 2>/dev/null || true
+    else
+      echo "(no $WHITELIST_FILE)"
     fi
     echo ""
     echo "[last-boot.log]"
@@ -870,8 +958,15 @@ rt_write_session_meta() {
     echo ""
   } > "$RT_META"
 
+  _hdr_want=$(rt_metrics_header)
+  if [ -s "$RT_METRICS" ]; then
+    _hdr_cur=$(head -n 1 "$RT_METRICS" 2>/dev/null || true)
+    if [ "$_hdr_cur" != "$_hdr_want" ]; then
+      mv -f "$RT_METRICS" "${RT_METRICS}.v1.prev" 2>/dev/null || true
+    fi
+  fi
   if [ ! -s "$RT_METRICS" ]; then
-    rt_metrics_header > "$RT_METRICS"
+    printf '%s\n' "$_hdr_want" > "$RT_METRICS"
   fi
   _marker="# === SESSION START $_ts uptime=$(echo "$_up" | awk '{print $1}') ==="
   echo "$_marker" >> "$RT_METRICS"
@@ -1016,7 +1111,8 @@ rt_write_anomaly_snapshot() {
     echo "psi_cpu: $(read_first_line /proc/pressure/cpu)"
     echo "psi_io: $(read_first_line /proc/pressure/io)"
     echo "psi_mem: $(read_first_line /proc/pressure/memory)"
-    echo "drift: sda_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb) mglru_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms) vendor_lat=$(read_first_line /proc/vendor_sched/latency_ns) cool=$(read_cool_state thermal-cpufreq-0)/$(read_cool_state thermal-cpufreq-1)/$(read_cool_state thermal-cpufreq-2)"
+    echo "drift: sda_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb) mglru_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms) vendor_lat=$(read_first_line /proc/vendor_sched/latency_ns) cool=$(read_cool_state thermal-cpufreq-0)/$(read_cool_state thermal-cpufreq-1)/$(read_cool_state thermal-cpufreq-2)/$(read_cool_state thermal-gpufreq-0)"
+    echo "thermal_power: vskin=$(read_vskin_c)C quiet=$(read_thermal_c quiet_therm)C batt_ma=$(read_batt_ma)mA batt_pct=$(read_batt_pct)% gpu_mhz=$(read_gpu_mhz) bg_uclamp=$(read_first_line /proc/vendor_sched/groups/bg/uclamp_max) p6_lim=$(read_first_line /sys/devices/system/cpu/cpufreq/policy6/sched_pixel/limit_frequency) guard=$(read_guard_kv state stopped)/$(read_guard_kv thermal_zone OFF)/$(read_guard_kv doze_state ACTIVE)"
     echo "[top 22]"
     top -b -n 1 2>/dev/null | head -n 22 || true
     echo "[ps top 15 RSS]"
@@ -1085,7 +1181,7 @@ rt_heal_sysfs_drift() {
     fi
   fi
 
-  _t_wm=$(rt_read_cfg_uint VM_WATERMARK_SCALE_FACTOR 85)
+  _t_wm=$(rt_read_cfg_uint VM_WATERMARK_SCALE_FACTOR 50)
   if [ -r /proc/sys/vm/watermark_scale_factor ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
     _cur_wm=$(read_first_line /proc/sys/vm/watermark_scale_factor)
     if [ "$_cur_wm" != "$_t_wm" ]; then
@@ -1183,22 +1279,50 @@ cmd_daemon_loop() {
     _big_c=$(read_thermal_c BIG)
     _mid_c=$(read_thermal_c MID)
     _bat_c=$(read_thermal_c battery)
+    _quiet_c=$(read_thermal_c quiet_therm)
+    [ "$_quiet_c" = "N/A" ] && _quiet_c="0.0"
+    _vskin_c=$(read_vskin_c)
     _c0=$(read_cool_state thermal-cpufreq-0)
     _c1=$(read_cool_state thermal-cpufreq-1)
     _c2=$(read_cool_state thermal-cpufreq-2)
+    _cgpu=$(read_cool_state thermal-gpufreq-0)
     _m0=$(read_policy_mhz policy0)
     _m4=$(read_policy_mhz policy4)
     _m6=$(read_policy_mhz policy6)
+    _mgpu=$(read_gpu_mhz)
+    _bma=$(read_batt_ma)
+    _bpct=$(read_batt_pct)
+
+    _gstate=$(read_guard_kv state stopped)
+    if [ "$_gstate" = "running" ]; then
+      _scr=$(read_guard_kv screen on)
+      _tzone=$(read_guard_kv thermal_zone OFF)
+      _doze=$(read_guard_kv doze_state ACTIVE)
+      _gbgu=$(read_guard_kv bg_uclamp 512)
+      _gp6l=$(read_guard_kv p6_lim_mhz 2507)
+      _gvsk=$(read_guard_kv vskin_c "$_vskin_c")
+      [ "$_vskin_c" = "0.0" ] && [ "$_gvsk" != "0.0" ] && _vskin_c="$_gvsk"
+      _gcaps="${_gbgu}/${_gp6l}"
+    else
+      _scr="on"
+      _tzone="OFF"
+      _doze="ACTIVE"
+      _lbgu=$(cat /proc/vendor_sched/groups/bg/uclamp_max 2>/dev/null || echo 512)
+      _lp6k=$(cat /sys/devices/system/cpu/cpufreq/policy6/sched_pixel/limit_frequency 2>/dev/null || echo 2507000)
+      is_uint "$_lp6k" || _lp6k=2507000
+      _gcaps="${_lbgu}/$((_lp6k / 1000))"
+    fi
 
     _c0_n=${_c0%%/*}; is_uint "$_c0_n" || _c0_n=0
     _c2_n=${_c2%%/*}; is_uint "$_c2_n" || _c2_n=0
     _flags=$(awk -v ma="$_ma_mb" -v su="$_su_mb" -v st="$_st_mb" \
       -v dm="$_d_maj" -v dt="$_dt_s" -v da="$_d_ast" -v doom="$_d_oom" \
       -v pio="$_p_io" -v pmem="$_p_mem" -v pmemf="$_p_mem_f" \
-      -v big="$_big_c" -v c0="$_c0_n" -v c2="$_c2_n" '
+      -v big="$_big_c" -v vsk="$_vskin_c" -v c0="$_c0_n" -v c2="$_c2_n" '
       BEGIN {
         f = "";
         if ((big + 0 >= 72.0) || (c0 + 0 >= 7) || (c2 + 0 >= 11)) f = f ",THERMAL";
+        if (vsk + 0 >= 41.0) f = f ",VSKIN_CLIFF";
         if ((ma + 0 > 0) && (ma + 0 <= 500)) f = f ",LOWMEM";
         if ((st + 0 > 0) && ((su * 100 / st) >= 95)) f = f ",SWAPFULL";
         if ((dm + 0 >= 15000) && ((dm + 0) / (dt + 0) >= 1500)) f = f ",THRASH";
@@ -1210,12 +1334,13 @@ cmd_daemon_loop() {
         print (f == "" ? "OK" : f);
       }')
 
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$_now_ts" "$_up_s" "$_ma_mb" "$_mf_mb" "$_ca_mb" "$_an_mb" "$_su_mb" "$_st_mb" \
       "$_zorig_mb" "$_zcomp_mb" "$_zmem_mb" "$_bd_cnt" \
       "$_d_pin" "$_d_pout" "$_d_maj" "$_d_sd" "$_d_ast" "$_d_oom" \
       "$_p_cpu" "$_p_io" "$_p_mem" "$_p_mem_f" \
-      "$_big_c" "$_mid_c" "$_bat_c" "$_c0" "$_c1" "$_c2" "$_m0" "$_m4" "$_m6" "$_flags" >> "$RT_METRICS"
+      "$_big_c" "$_mid_c" "$_bat_c" "$_c0" "$_c1" "$_c2" "$_m0" "$_m4" "$_m6" \
+      "$_quiet_c" "$_vskin_c" "$_cgpu" "$_mgpu" "$_bma" "$_bpct" "$_scr" "$_tzone" "$_doze" "$_gcaps" "$_flags" >> "$RT_METRICS"
 
     _samples=$((_samples + 1))
 
@@ -1354,7 +1479,7 @@ cmd_daemon_export() {
           pin += ($13 + 0); pout += ($14 + 0); maj += ($15 + 0); ast += ($17 + 0); oom += ($18 + 0);
           dm = $15 + 0;
           big = $23 + 0; mid = $24 + 0; bat = $25 + 0;
-          fl = $32;
+          fl = (NF >= 42) ? $42 : $32;
           if (n == 1) {
             first_ts = $1; first_up = $2 + 0;
             min_ma = ma; max_ma = ma;
@@ -1372,7 +1497,36 @@ cmd_daemon_export() {
           sum_big += big; if (big < min_big) min_big = big; if (big > max_big) max_big = big;
           sum_mid += mid; if (mid < min_mid) min_mid = mid; if (mid > max_mid) max_mid = mid;
           sum_bat += bat; if (bat < min_bat) min_bat = bat; if (bat > max_bat) max_bat = bat;
+
+          if (NF >= 42) {
+            nv2++;
+            qc = $32 + 0; vsk = $33 + 0; bma = $36 + 0; bpct = $37 + 0;
+            scr = $38; tz = $39; dz = $40;
+            if (nv2 == 1) {
+              min_qc = qc; max_qc = qc;
+              min_vsk = vsk; max_vsk = vsk;
+              first_bpct = bpct;
+            }
+            last_bpct = bpct;
+            sum_qc += qc; if (qc < min_qc) min_qc = qc; if (qc > max_qc) max_qc = qc;
+            sum_vsk += vsk; if (vsk < min_vsk) min_vsk = vsk; if (vsk > max_vsk) max_vsk = vsk;
+            tzc[tz]++;
+            if (scr == "on") {
+              scr_on++;
+              sum_on_ma += bma; n_on_ma++;
+            } else if (scr == "off") {
+              scr_off++;
+              sum_off_ma += bma; n_off_ma++;
+              if (n_off_ma == 1 || bma < min_off_ma) min_off_ma = bma;
+              if (n_off_ma == 1 || bma > max_off_ma) max_off_ma = bma;
+            } else {
+              scr_chg++;
+            }
+            if (dz == "DEEP") dz_deep++;
+          }
+
           if (fl ~ /THERMAL/) c_therm++;
+          if (fl ~ /VSKIN_CLIFF/) c_vcliff++;
           if (fl ~ /THRASH/) c_thrash++;
           if (fl ~ /LOWMEM/) c_low++;
           if (fl ~ /SWAPFULL/) c_swap++;
@@ -1390,6 +1544,18 @@ cmd_daemon_export() {
           printf "SWAP_USED_MB=min:%.0f avg:%.1f max:%.0f MAX_ZRAM_MEM_MB=%.0f\n", min_su, sum_su/n, max_su, max_zm;
           printf "TOTAL_PSWPIN=%.0f TOTAL_PSWPOUT=%.0f TOTAL_PGMAJFAULT=%.0f MAX_TICK_PGMAJFAULT=%.0f TOTAL_ALLOCSTALL=%.0f TOTAL_OOM=%.0f\n", pin, pout, maj, max_dm, ast, oom;
           printf "BIG_C=min:%.1f avg:%.1f max:%.1f | MID_C=min:%.1f avg:%.1f max:%.1f | BATT_C=min:%.1f avg:%.1f max:%.1f\n", min_big, sum_big/n, max_big, min_mid, sum_mid/n, max_mid, min_bat, sum_bat/n, max_bat;
+          if (nv2 > 0) {
+            printf "VSKIN_C=min:%.1f avg:%.1f max:%.1f | QUIET_C=min:%.1f avg:%.1f max:%.1f | VSKIN_CLIFF=%d(%.1f%%)\n",
+              min_vsk, sum_vsk/nv2, max_vsk, min_qc, sum_qc/nv2, max_qc, c_vcliff+0, (c_vcliff+0)*100/nv2;
+            printf "THERMAL_ZONES: Z0=%.1f%% Z1=%.1f%% Z2=%.1f%% Z3=%.1f%% SOFF=%.1f%% OFF=%.1f%%\n",
+              (tzc["Z0"]+0)*100/nv2, (tzc["Z1"]+0)*100/nv2, (tzc["Z2"]+0)*100/nv2, (tzc["Z3"]+0)*100/nv2, (tzc["SOFF"]+0)*100/nv2, (tzc["OFF"]+0)*100/nv2;
+            printf "SCREEN_DOZE: ON=%.1f%% OFF=%.1f%% CHG=%.1f%% | DOZE_DEEP=%.1f%%\n",
+              (scr_on+0)*100/nv2, (scr_off+0)*100/nv2, (scr_chg+0)*100/nv2, (dz_deep+0)*100/nv2;
+            on_avg = (n_on_ma > 0) ? (sum_on_ma / n_on_ma) : 0;
+            off_avg = (n_off_ma > 0) ? (sum_off_ma / n_off_ma) : 0;
+            printf "BATTERY_MA: SCREEN_ON_AVG=%.0fmA | STANDBY_OFF_AVG=%.0fmA (min=%.0fmA max=%.0fmA) | BATT_PCT=%d%%->%d%%\n",
+              on_avg, off_avg, min_off_ma+0, max_off_ma+0, first_bpct+0, last_bpct+0;
+          }
           printf "ANOMALY_TICKS: THERMAL=%d(%.1f%%) THRASH=%d(%.1f%%) LOWMEM=%d(%.1f%%) SWAPFULL=%d(%.1f%%) PSI_MEM=%d(%.1f%%) PSI_IO=%d(%.1f%%)\n",
             c_therm+0, (c_therm+0)*100/n, c_thrash+0, (c_thrash+0)*100/n, c_low+0, (c_low+0)*100/n,
             c_swap+0, (c_swap+0)*100/n, c_pmem+0, (c_pmem+0)*100/n, c_pio+0, (c_pio+0)*100/n;
@@ -1414,8 +1580,9 @@ cmd_daemon_export() {
     done
     echo ""
     echo "[thermal & cooling]"
-    echo "BIG=$(read_thermal_c BIG)C MID=$(read_thermal_c MID)C LITTLE=$(read_thermal_c LITTLE)C G3D=$(read_thermal_c G3D)C batt=$(read_thermal_c battery)C"
+    echo "vskin=$(read_vskin_c)C quiet=$(read_thermal_c quiet_therm)C BIG=$(read_thermal_c BIG)C MID=$(read_thermal_c MID)C LITTLE=$(read_thermal_c LITTLE)C G3D=$(read_thermal_c G3D)C batt=$(read_thermal_c battery)C batt_ma=$(read_batt_ma)mA batt_pct=$(read_batt_pct)% gpu_mhz=$(read_gpu_mhz)"
     echo "cool: p0=$(read_cool_state thermal-cpufreq-0) p4=$(read_cool_state thermal-cpufreq-1) p6=$(read_cool_state thermal-cpufreq-2) gpu=$(read_cool_state thermal-gpufreq-0)"
+    echo "guard: state=$(read_guard_kv state stopped) profile=$(read_guard_kv thermal_profile balanced) zone=$(read_guard_kv thermal_zone OFF) doze=$(read_guard_kv doze_mode gentle)/$(read_guard_kv doze_state ACTIVE) screen=$(read_guard_kv screen on) standby_avg=$(read_guard_kv standby_ma_avg 0)mA cycles=$(read_guard_kv doze_cycles 0) caps=$(read_guard_kv bg_uclamp 512)/$(read_guard_kv p6_lim_mhz 2507)"
     echo "vendor_sched latency_ns=$(read_first_line /proc/vendor_sched/latency_ns) | sda_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb) | mglru_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms)"
     if command -v dumpsys >/dev/null 2>&1; then
       echo ""

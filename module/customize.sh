@@ -49,13 +49,21 @@ set_perm "$MODPATH/action.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 set_perm "$MODPATH/bin/caventus-ctl.sh" 0 0 0755
 set_perm "$MODPATH/bin/caventus-diag.sh" 0 0 0755
+set_perm "$MODPATH/bin/caventus-guard.sh" 0 0 0755
 [ -d "$MODPATH/webroot" ] && set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
 
+if [ -d /data/adb/modules/deepdoze_enforcer ] && [ ! -f /data/adb/modules/deepdoze_enforcer/disable ]; then
+  ui_print "! Note: deepdoze_enforcer is enabled; Caventus v1.5.0-ci already"
+  ui_print "  includes gentle DeepDoze + GS101 thermal guard (disable old module)."
+fi
+
 ui_print "----------------------------------------------"
-ui_print "- Installed v1.4.4-ci cleanly (CI build, overlay-free)."
-ui_print "- Always-on 24/7 realtime logger + auto anti-drift"
+ui_print "- Installed v1.5.0-ci cleanly (CI build, overlay-free)."
+ui_print "- GS101 VIRTUAL-SKIN smooth thermal guard (balanced)"
+ui_print "  + Gentle DeepDoze (notifications preserved, auto-whitelist)."
+ui_print "- Always-on 42-col realtime logger + auto anti-drift"
 ui_print "  (/data/adb/caventus/realtime/, 5-min sysfs guard)."
-ui_print "- 6 GB lz77eh + huge_idle writeback, VM wm=85/swap=60."
+ui_print "- 6 GB lz77eh + huge_idle writeback, VM wm=50/swap=60."
 ui_print "- Built-in Forensic Diagnostic Capture exports"
 ui_print "  to /sdcard/Download/Caventus-Logs/ & WebUI."
 ui_print "- Open KernelSU Manager -> WebUI to capture"

@@ -1,5 +1,5 @@
 # === Caventus: Pixel 6 (oriole / GS101) Memory Optimization ===
-# v1.4.4-ci Boot-safe & Thermal-safe defaults (ART_BOOT_PROPS=0, SF_TUNING_MODE=off)
+# v1.5.0-ci Boot-safe & Thermal-safe defaults (ART_BOOT_PROPS=0, SF_TUNING_MODE=off)
 
 # 1. ART / dex2oat — anti-odrefresh safe defaults (runtime install/bg-dexopt only)
 pm.dexopt.install=speed-profile
@@ -27,3 +27,8 @@ mmd.zram.enabled=true
 mmd.zram.size=6442450944
 mmd.zram.comp_algorithm=lz77eh
 mmd.zram.writeback.huge_idle.enabled=true
+
+# 4. Perfetto / Atrace battery saver
+persist.traced.enable=0
+debug.atrace.tags.enableflags=0
+persist.sys.trace.default=0
