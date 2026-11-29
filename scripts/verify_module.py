@@ -84,8 +84,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v1.5.0-ci"
-    assert props["versionCode"] == "150"
+    assert props["version"] == "v1.5.1-ci"
+    assert props["versionCode"] == "151"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
 
@@ -308,6 +308,7 @@ grep -q '^mmd.zram.size=3221225472$' "{sb}/mod/system.prop"
 sh "{ctl}" init-defaults >/dev/null
 
 sh "{ctl}" save-config ZRAM_SIZE_MB=5120 ART_DEX2OAT_FILTER=speed ART_BOOT_PROPS=1 LMKD_PSI_PARTIAL_MS=40 SCHED_PROFILE=ptune SF_TUNING_MODE=ptune IO_READ_AHEAD_KB=0 >/dev/null
+grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=5120$' "{sb}/config.env"
 grep -q '^SCHED_PROFILE=ptune$' "{sb}/config.env"
 grep -q '^dalvik.vm.dex2oat-filter=speed$' "{sb}/mod/system.prop"
@@ -382,6 +383,13 @@ done
 sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|gentle\\|on\\|Z1\\|'
 sh "{ctl}" guard-stop | grep -q '^STOPPED$'
 [ ! -f "{sb}/guard.pid" ]
+
+# 7b. Regression check: read_first_line on procfs /proc/sys/vm/swappiness must not drop characters or return empty
+if [ -r /proc/sys/vm/swappiness ]; then
+  _rfl_val=$(CAVENTUS_SOURCE_ONLY=1 sh -c '. "{guard}" && read_first_line /proc/sys/vm/swappiness')
+  [ -n "$_rfl_val" ]
+  [ "$_rfl_val" = "$(cat /proc/sys/vm/swappiness)" ]
+fi
 
 # 8. Sandbox Realtime Logger Daemon lifecycle, 42-col migration & multi-hour export tests
 mkdir -p "{sb}/realtime"

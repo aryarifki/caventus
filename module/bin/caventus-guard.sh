@@ -30,8 +30,7 @@ in_range() {
 
 read_first_line() {
   if [ -r "$1" ]; then
-    IFS= read -r _rfl < "$1" 2>/dev/null || _rfl=""
-    printf '%s' "$_rfl"
+    head -n 1 "$1" 2>/dev/null | tr -d '\r\n'
   fi
 }
 
@@ -254,8 +253,9 @@ read_batt_pct() {
 }
 
 is_charging() {
-  if [ "${CAVENTUS_GUARD_MOCK_SCREEN:-}" = "chg" ]; then
-    return 0
+  if [ -n "${CAVENTUS_GUARD_MOCK_SCREEN:-}" ]; then
+    [ "$CAVENTUS_GUARD_MOCK_SCREEN" = "chg" ]
+    return $?
   fi
   if [ -r "$BATT_STAT" ]; then
     _st=$(read_first_line "$BATT_STAT")
@@ -543,6 +543,7 @@ doze_enter() {
       case "$_dmode" in
         gentle)
           am set-standby-bucket "$_pkg" rare >/dev/null 2>&1 || true
+          am make-uid-idle "$_pkg" >/dev/null 2>&1 || true
           ;;
         balanced)
           am set-standby-bucket "$_pkg" restricted >/dev/null 2>&1 || true
@@ -553,6 +554,7 @@ doze_enter() {
               cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
             fi
           fi
+          am make-uid-idle "$_pkg" >/dev/null 2>&1 || true
           ;;
         aggressive)
           am set-standby-bucket "$_pkg" restricted >/dev/null 2>&1 || true
@@ -627,7 +629,7 @@ guard_heal_sysfs_drift() {
   [ "${CAVENTUS_GUARD_DRY_RUN:-0}" = "1" ] && return 0
   if [ -r /sys/block/sda/queue/read_ahead_kb ] && [ -w /sys/block/sda/queue/read_ahead_kb ]; then
     _cur_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb)
-    if [ "$_cur_ra" != "$IO_READ_AHEAD_KB" ]; then
+    if [ -n "$_cur_ra" ] && [ "$_cur_ra" != "$IO_READ_AHEAD_KB" ]; then
       for _blk in /sys/block/sd*; do
         [ -w "$_blk/queue/read_ahead_kb" ] && printf '%s' "$IO_READ_AHEAD_KB" > "$_blk/queue/read_ahead_kb" 2>/dev/null || true
       done
@@ -636,21 +638,21 @@ guard_heal_sysfs_drift() {
   fi
   if [ "$MGLRU_ENABLED" = "1" ] && [ -r /sys/kernel/mm/lru_gen/min_ttl_ms ] && [ -w /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
     _cur_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms)
-    if [ "$_cur_ttl" != "$MGLRU_MIN_TTL_MS" ]; then
+    if [ -n "$_cur_ttl" ] && [ "$_cur_ttl" != "$MGLRU_MIN_TTL_MS" ]; then
       printf '%s' "$MGLRU_MIN_TTL_MS" > /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null || true
       rt_event "[drift_healed] mglru_ttl: $_cur_ttl -> $MGLRU_MIN_TTL_MS"
     fi
   fi
   if [ -r /proc/sys/vm/watermark_scale_factor ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
     _cur_wm=$(read_first_line /proc/sys/vm/watermark_scale_factor)
-    if [ "$_cur_wm" != "$VM_WATERMARK_SCALE_FACTOR" ]; then
+    if [ -n "$_cur_wm" ] && [ "$_cur_wm" != "$VM_WATERMARK_SCALE_FACTOR" ]; then
       printf '%s' "$VM_WATERMARK_SCALE_FACTOR" > /proc/sys/vm/watermark_scale_factor 2>/dev/null || true
       rt_event "[drift_healed] vm_wm: $_cur_wm -> $VM_WATERMARK_SCALE_FACTOR"
     fi
   fi
   if [ -r /proc/sys/vm/swappiness ] && [ -w /proc/sys/vm/swappiness ]; then
     _cur_sw=$(read_first_line /proc/sys/vm/swappiness)
-    if [ "$_cur_sw" != "$VM_SWAPPINESS" ]; then
+    if [ -n "$_cur_sw" ] && [ "$_cur_sw" != "$VM_SWAPPINESS" ]; then
       printf '%s' "$VM_SWAPPINESS" > /proc/sys/vm/swappiness 2>/dev/null || true
       rt_event "[drift_healed] vm_swappiness: $_cur_sw -> $VM_SWAPPINESS"
     fi
@@ -732,6 +734,9 @@ cmd_loop() {
   _last_refire_epoch=0
   _last_cfg_epoch=0
   _last_heal_epoch=$(date +%s 2>/dev/null || echo 0)
+  _last_status_epoch=0
+  _last_status_sig=""
+  _stby_settled=0
   _last_evt="guard_started"
   _started_ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
 
@@ -763,11 +768,15 @@ cmd_loop() {
   is_uint "$_poll_s" || _poll_s=2
   [ "$_poll_s" -lt 1 ] && _poll_s=1
 
+  _doze_poll_s="${CAVENTUS_GUARD_DOZE_POLL_SEC:-10}"
+  is_uint "$_doze_poll_s" || _doze_poll_s=10
+  [ "$_doze_poll_s" -lt 1 ] && _doze_poll_s=1
+
   while true; do
     _now_epoch=$(date +%s 2>/dev/null || echo 0)
     _now_ts=$(date '+%H:%M:%S' 2>/dev/null || echo "00:00:00")
 
-    if [ $((_now_epoch - _last_cfg_epoch)) -ge 15 ]; then
+    if [ "$_doze_state" != "DEEP" ] && [ $((_now_epoch - _last_cfg_epoch)) -ge 15 ]; then
       _last_cfg_epoch=$_now_epoch
       guard_load_settings
       if [ "$THERMAL_PROFILE" = "off" ] && [ "$DEEPDOZE_MODE" = "off" ]; then
@@ -822,13 +831,8 @@ cmd_loop() {
             _doze_entered_epoch=$_now_epoch
             _doze_entered_pct=$_bpct
             _last_refire_epoch=$_now_epoch
+            _stby_settled=0
             _doze_cycles=$((_doze_cycles + 1))
-            _abs_ma=$(awk -v m="$_bma" 'BEGIN { if (m < 0) printf "%.0f", -m; else printf "%.0f", m }')
-            _stby_sum=$(awk -v s="$_stby_sum" -v a="$_abs_ma" 'BEGIN { printf "%.0f", s + a }')
-            _stby_cnt=$((_stby_cnt + 1))
-            _stby_avg=$(awk -v s="$_stby_sum" -v c="$_stby_cnt" 'BEGIN { printf "%.0f", s / c }')
-            if [ "$_stby_cnt" -eq 1 ] || [ "$_abs_ma" -lt "$_stby_min" ]; then _stby_min=$_abs_ma; fi
-            if [ "$_abs_ma" -gt "$_stby_max" ]; then _stby_max=$_abs_ma; fi
             _last_evt="doze_enter_${DEEPDOZE_MODE}_n${DOZE_RESTRICTED_CNT}"
             rt_event "[doze_enter] mode=${DEEPDOZE_MODE} restricted=${DOZE_RESTRICTED_CNT} batt_pct=${_bpct}% batt_ma=${_bma}mA bg=${CUR_BG_UCLAMP} p6_lim=${CUR_P6_LIM_MHZ}MHz"
           else
@@ -837,15 +841,26 @@ cmd_loop() {
           fi
         fi
       elif [ "$_doze_state" = "DEEP" ]; then
-        if [ $((_now_epoch - _last_refire_epoch)) -ge 300 ]; then
-          _last_refire_epoch=$_now_epoch
-          doze_refire "$DEEPDOZE_MODE"
+        if [ "$_stby_settled" = "0" ] && [ $((_now_epoch - _doze_entered_epoch)) -ge 60 ] && [ "${_bma:-0}" -le 0 ] 2>/dev/null; then
+          _stby_settled=1
           _abs_ma=$(awk -v m="$_bma" 'BEGIN { if (m < 0) printf "%.0f", -m; else printf "%.0f", m }')
           _stby_sum=$(awk -v s="$_stby_sum" -v a="$_abs_ma" 'BEGIN { printf "%.0f", s + a }')
           _stby_cnt=$((_stby_cnt + 1))
           _stby_avg=$(awk -v s="$_stby_sum" -v c="$_stby_cnt" 'BEGIN { printf "%.0f", s / c }')
-          if [ "$_abs_ma" -lt "$_stby_min" ]; then _stby_min=$_abs_ma; fi
+          if [ "$_stby_cnt" -eq 1 ] || [ "$_abs_ma" -lt "$_stby_min" ]; then _stby_min=$_abs_ma; fi
           if [ "$_abs_ma" -gt "$_stby_max" ]; then _stby_max=$_abs_ma; fi
+        fi
+        if [ $((_now_epoch - _last_refire_epoch)) -ge 900 ]; then
+          _last_refire_epoch=$_now_epoch
+          doze_refire "$DEEPDOZE_MODE"
+          if [ "${_bma:-0}" -le 0 ] 2>/dev/null; then
+            _abs_ma=$(awk -v m="$_bma" 'BEGIN { if (m < 0) printf "%.0f", -m; else printf "%.0f", m }')
+            _stby_sum=$(awk -v s="$_stby_sum" -v a="$_abs_ma" 'BEGIN { printf "%.0f", s + a }')
+            _stby_cnt=$((_stby_cnt + 1))
+            _stby_avg=$(awk -v s="$_stby_sum" -v c="$_stby_cnt" 'BEGIN { printf "%.0f", s / c }')
+            if [ "$_stby_cnt" -eq 1 ] || [ "$_abs_ma" -lt "$_stby_min" ]; then _stby_min=$_abs_ma; fi
+            if [ "$_abs_ma" -gt "$_stby_max" ]; then _stby_max=$_abs_ma; fi
+          fi
           _idle_m=$(( (_now_epoch - _doze_entered_epoch) / 60 ))
           _last_evt="doze_refire_c${_doze_cycles}"
           rt_event "[doze_refire] cycle=${_doze_cycles} idle_min=${_idle_m} batt_pct=${_bpct}% batt_ma=${_bma}mA standby_avg=${_stby_avg}mA"
@@ -882,18 +897,27 @@ cmd_loop() {
       fi
     fi
 
-    # 5-minute Sysfs Anti-Drift guard
-    if [ $((_now_epoch - _last_heal_epoch)) -ge 300 ]; then
+    # 5-minute Sysfs Anti-Drift guard (skip during DEEP sleep to avoid unnecessary wakes)
+    if [ "$_doze_state" != "DEEP" ] && [ $((_now_epoch - _last_heal_epoch)) -ge 300 ]; then
       _last_heal_epoch=$_now_epoch
       guard_heal_sysfs_drift
     fi
 
-    write_guard_status "running" "$$" "$_started_ts" "$THERMAL_PROFILE" "$DEEPDOZE_MODE" \
-      "$_scr_label" "$_cur_zone" "$_doze_state" "$_vsk" "$_qc" "$_big" "$_batc" "$_bma" "$_bpct" \
-      "$_stby_avg" "$_stby_min" "$_stby_max" "$_doze_cycles" "$DOZE_RESTRICTED_CNT" \
-      "$CUR_BG_UCLAMP" "$CUR_P6_LIM_MHZ" "$CUR_GPU_MAX_MHZ" "$_now_ts" "$_last_evt"
+    _status_sig="${_scr_label}|${_cur_zone}|${_doze_state}|${_last_evt}"
+    if [ "$_doze_state" != "DEEP" ] || [ "$_status_sig" != "$_last_status_sig" ] || [ $((_now_epoch - _last_status_epoch)) -ge 300 ]; then
+      _last_status_epoch=$_now_epoch
+      _last_status_sig="$_status_sig"
+      write_guard_status "running" "$$" "$_started_ts" "$THERMAL_PROFILE" "$DEEPDOZE_MODE" \
+        "$_scr_label" "$_cur_zone" "$_doze_state" "$_vsk" "$_qc" "$_big" "$_batc" "$_bma" "$_bpct" \
+        "$_stby_avg" "$_stby_min" "$_stby_max" "$_doze_cycles" "$DOZE_RESTRICTED_CNT" \
+        "$CUR_BG_UCLAMP" "$CUR_P6_LIM_MHZ" "$CUR_GPU_MAX_MHZ" "$_now_ts" "$_last_evt"
+    fi
 
-    sleep "$_poll_s"
+    if [ "$_doze_state" = "DEEP" ] && [ "${CAVENTUS_GUARD_DRY_RUN:-0}" != "1" ]; then
+      sleep "$_doze_poll_s"
+    else
+      sleep "$_poll_s"
+    fi
   done
 
   if [ "$_doze_state" = "DEEP" ] || [ -f "$DOZE_STATE_DIR/touched.pkgs" ]; then

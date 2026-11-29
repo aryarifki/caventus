@@ -905,7 +905,7 @@ cmd_save_config() {
         ;;
     esac
   done
-  CONFIG_SCHEMA_VERSION=4
+  CONFIG_SCHEMA_VERSION=5
   write_config_file
   sync_system_prop
   apply_live_props

@@ -1,5 +1,5 @@
 # === Caventus: Pixel 6 (oriole / GS101) Memory Optimization ===
-# v1.5.0-ci Boot-safe & Thermal-safe defaults (ART_BOOT_PROPS=0, SF_TUNING_MODE=off)
+# v1.5.1-ci Boot-safe & Thermal-safe defaults (ART_BOOT_PROPS=0, SF_TUNING_MODE=off)
 
 # 1. ART / dex2oat — anti-odrefresh safe defaults (runtime install/bg-dexopt only)
 pm.dexopt.install=speed-profile

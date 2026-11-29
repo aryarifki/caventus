@@ -304,14 +304,52 @@ capture_dmesg_raw() {
 
 dump_meminfo_compact() {
   _dmc_n="${1:-25}"
-  command -v dumpsys >/dev/null 2>&1 || return 0
-  dumpsys meminfo 2>/dev/null | awk -v n="$_dmc_n" '
-    NR <= 5 { print; next }
-    /^Total RSS by process:/ { p=1; c=0; print; next }
-    p && /^$/ { p=0; next }
-    p { c++; if (c <= n) print; next }
-    /^(Total RAM:| Free RAM:| Used RAM:| Lost RAM:|     ZRAM:|   Tuning:)/ { print }
-  ' || true
+  _dmc_out=""
+  if command -v dumpsys >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+      _dmc_raw=$(timeout 5 dumpsys meminfo 2>/dev/null || true)
+    else
+      _dmc_raw=$(dumpsys meminfo 2>/dev/null || true)
+    fi
+    if [ -n "$_dmc_raw" ]; then
+      _dmc_out=$(printf '%s\n' "$_dmc_raw" | awk -v n="$_dmc_n" '
+        NR <= 5 { print; next }
+        /^Total (RSS|PSS) by process:/ { p=1; c=0; print; next }
+        p && /^$/ { p=0; next }
+        p { c++; if (c <= n) print; next }
+        /^(Total RAM:| Free RAM:| Used RAM:| Lost RAM:|     ZRAM:|   Tuning:)/ { print }
+      ' || true)
+    fi
+  fi
+  if [ -n "$_dmc_out" ]; then
+    printf '%s\n' "$_dmc_out"
+  else
+    _dmc_ma=$(read_meminfo_kb MemAvailable)
+    _dmc_ca=$(read_meminfo_kb Cached)
+    _dmc_an=$(read_meminfo_kb AnonPages)
+    _dmc_st=$(read_meminfo_kb SwapTotal)
+    _dmc_sf=$(read_meminfo_kb SwapFree)
+    _dmc_su=$(( _dmc_st - _dmc_sf ))
+    _dmc_su_kb=$(read_meminfo_kb SUnreclaim)
+    _dmc_pt=$(read_meminfo_kb PageTables)
+    echo "(dumpsys meminfo unavailable/empty; /proc/meminfo fallback)"
+    echo "MemAvailable=${_dmc_ma}kB Cached=${_dmc_ca}kB AnonPages=${_dmc_an}kB SwapUsed=${_dmc_su}kB SUnreclaim=${_dmc_su_kb}kB PageTables=${_dmc_pt}kB"
+  fi
+}
+
+read_suspend_stats_line() {
+  _ss_dir="/sys/power/suspend_stats"
+  if [ ! -d "$_ss_dir" ]; then
+    echo "suspend_stats: unavailable"
+    return 0
+  fi
+  _ss_ok=$(read_first_line "$_ss_dir/success")
+  _ss_fl=$(read_first_line "$_ss_dir/fail")
+  _ss_ff=$(read_first_line "$_ss_dir/failed_freeze")
+  _ss_fs=$(read_first_line "$_ss_dir/failed_suspend")
+  _ss_ld=$(read_first_line "$_ss_dir/last_failed_dev")
+  _ss_le=$(read_first_line "$_ss_dir/last_failed_errno")
+  echo "suspend_stats: success=${_ss_ok} fail=${_ss_fl} failed_freeze=${_ss_ff} failed_suspend=${_ss_fs} last_dev=${_ss_ld:-none} last_err=${_ss_le:-0}"
 }
 
 cmd_capture() {
@@ -478,6 +516,7 @@ cmd_capture() {
     echo "===== SECTION 06: THERMAL ZONES & COOLING THROTTLE STATE ====="
     echo "virtual_skin=$(read_vskin_c)C | batt_ma=$(read_batt_ma)mA | batt_pct=$(read_batt_pct)% | gpu_cur=$(read_gpu_mhz)MHz"
     echo "guard: state=$(read_guard_kv state stopped) profile=$(read_guard_kv thermal_profile balanced) zone=$(read_guard_kv thermal_zone OFF) doze=$(read_guard_kv doze_state ACTIVE) screen=$(read_guard_kv screen on) standby_avg=$(read_guard_kv standby_ma_avg 0)mA"
+    read_suspend_stats_line
     echo "[thermal_zones]"
     for _tz in /sys/class/thermal/thermal_zone*; do
       [ -r "$_tz/type" ] || continue
@@ -710,7 +749,7 @@ cmd_capture() {
       fi
     fi
     if [ -s "$_dm_tmp" ]; then
-      grep -iE 'zram|swap|oom|lmk|thermal|throttle|cpufreq|vendor_sched|mali|ufshcd|avc:|denied|hung_task|blocked for more than' "$_dm_tmp" 2>/dev/null | tail -n 250 || true
+      grep -iE 'zram|swap|oom|lmk|thermal|throttle|cpufreq|vendor_sched|mali|ufshcd|avc:|denied|hung_task|blocked for more than|PM: suspend|Freezing of tasks|suspend entry|suspend exit|alarmtimer|WARNING:|Call trace:|BUG:|failed to freeze' "$_dm_tmp" 2>/dev/null | tail -n 250 || true
     fi
     echo ""
   } >> "$_out"
@@ -1031,7 +1070,7 @@ rt_collect_events() {
     _last_dm=$(cat "$RT_STATE_DM" 2>/dev/null || echo "-1")
     [ -z "$_last_dm" ] && _last_dm="-1"
     _dm_filt="$RT_DIR/.dmf.$$"
-    grep -iE 'zram|swap|oom|lmk|thermal|throttle|cpufreq|vendor_sched|mali|ufshcd|avc:|denied|hung_task|blocked for more than|artd|odrefresh|init:.*(lmkd|artd|mmd)' "$_dm_tmp" 2>/dev/null | \
+    grep -iE 'zram|swap|oom|lmk|thermal|throttle|cpufreq|vendor_sched|mali|ufshcd|avc:|denied|hung_task|blocked for more than|artd|odrefresh|init:.*(lmkd|artd|mmd)|PM: suspend|Freezing of tasks|suspend entry|suspend exit|alarmtimer|WARNING:|Call trace:|BUG:|failed to freeze' "$_dm_tmp" 2>/dev/null | \
       awk -v last="$_last_dm" -v statef="$RT_STATE_DM" '
         {
           ts = -1;
@@ -1158,12 +1197,13 @@ rt_read_cfg_uint() {
 
 rt_heal_sysfs_drift() {
   [ "${CAVENTUS_RT_NO_DRIFT_HEAL:-0}" = "1" ] && return 0
+  [ "$(read_guard_kv state stopped)" = "running" ] && return 0
   _ht=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
 
   _t_ra=$(rt_read_cfg_uint IO_READ_AHEAD_KB 256)
   if [ -r /sys/block/sda/queue/read_ahead_kb ] && [ -w /sys/block/sda/queue/read_ahead_kb ]; then
     _cur_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb)
-    if [ "$_cur_ra" != "$_t_ra" ]; then
+    if [ -n "$_cur_ra" ] && [ "$_cur_ra" != "N/A" ] && [ "$_cur_ra" != "$_t_ra" ]; then
       for _blk in /sys/block/sd*; do
         [ -w "$_blk/queue/read_ahead_kb" ] && printf '%s' "$_t_ra" > "$_blk/queue/read_ahead_kb" 2>/dev/null || true
       done
@@ -1175,7 +1215,7 @@ rt_heal_sysfs_drift() {
   _t_ttl=$(rt_read_cfg_uint MGLRU_MIN_TTL_MS 1000)
   if [ "$_t_mglru" = "1" ] && [ -r /sys/kernel/mm/lru_gen/min_ttl_ms ] && [ -w /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
     _cur_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms)
-    if [ "$_cur_ttl" != "$_t_ttl" ]; then
+    if [ -n "$_cur_ttl" ] && [ "$_cur_ttl" != "N/A" ] && [ "$_cur_ttl" != "$_t_ttl" ]; then
       printf '%s' "$_t_ttl" > /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null || true
       echo "[$_ht] [drift_healed] mglru_ttl: $_cur_ttl -> $_t_ttl" >> "$RT_EVENTS" 2>/dev/null || true
     fi
@@ -1184,7 +1224,7 @@ rt_heal_sysfs_drift() {
   _t_wm=$(rt_read_cfg_uint VM_WATERMARK_SCALE_FACTOR 50)
   if [ -r /proc/sys/vm/watermark_scale_factor ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
     _cur_wm=$(read_first_line /proc/sys/vm/watermark_scale_factor)
-    if [ "$_cur_wm" != "$_t_wm" ]; then
+    if [ -n "$_cur_wm" ] && [ "$_cur_wm" != "N/A" ] && [ "$_cur_wm" != "$_t_wm" ]; then
       printf '%s' "$_t_wm" > /proc/sys/vm/watermark_scale_factor 2>/dev/null || true
       echo "[$_ht] [drift_healed] vm_wm: $_cur_wm -> $_t_wm" >> "$RT_EVENTS" 2>/dev/null || true
     fi
@@ -1193,7 +1233,7 @@ rt_heal_sysfs_drift() {
   _t_sw=$(rt_read_cfg_uint VM_SWAPPINESS 60)
   if [ -r /proc/sys/vm/swappiness ] && [ -w /proc/sys/vm/swappiness ]; then
     _cur_sw=$(read_first_line /proc/sys/vm/swappiness)
-    if [ "$_cur_sw" != "$_t_sw" ]; then
+    if [ -n "$_cur_sw" ] && [ "$_cur_sw" != "N/A" ] && [ "$_cur_sw" != "$_t_sw" ]; then
       printf '%s' "$_t_sw" > /proc/sys/vm/swappiness 2>/dev/null || true
       echo "[$_ht] [drift_healed] vm_swappiness: $_cur_sw -> $_t_sw" >> "$RT_EVENTS" 2>/dev/null || true
     fi
@@ -1344,39 +1384,67 @@ cmd_daemon_loop() {
 
     _samples=$((_samples + 1))
 
+    _in_deep=0
+    if [ "${CAVENTUS_RT_TEST_FAST:-0}" != "1" ]; then
+      if [ "$_doze" = "DEEP" ] || [ "$_scr" = "off" ]; then
+        _in_deep=1
+      fi
+    fi
+
     if [ "$_flags" != "OK" ]; then
-      if [ $((_now_epoch - _last_anom_epoch)) -ge 60 ]; then
+      if [ "$_in_deep" -eq 1 ]; then
+        case ",$_flags," in
+          *,OOM,*|*,LOWMEM,*|*,SWAPFULL,*|*,PSI_MEM,*)
+            if [ $((_now_epoch - _last_anom_epoch)) -ge 300 ]; then
+              _anom_count=$((_anom_count + 1))
+              _last_anom_epoch=$_now_epoch
+              rt_write_anomaly_snapshot "$_flags"
+            fi
+            ;;
+        esac
+      elif [ $((_now_epoch - _last_anom_epoch)) -ge 60 ]; then
         _anom_count=$((_anom_count + 1))
         _last_anom_epoch=$_now_epoch
         rt_write_anomaly_snapshot "$_flags"
       fi
     fi
 
-    if [ $((_now_epoch - _last_chk_epoch)) -ge 600 ]; then
-      _last_chk_epoch=$_now_epoch
-      rt_write_anomaly_snapshot "CHECKPOINT_10M"
+    if [ "$_in_deep" -eq 0 ]; then
+      if [ $((_now_epoch - _last_chk_epoch)) -ge 600 ]; then
+        _last_chk_epoch=$_now_epoch
+        rt_write_anomaly_snapshot "CHECKPOINT_10M"
+      fi
+
+      if [ $((_now_epoch - _last_heal_epoch)) -ge 300 ]; then
+        _last_heal_epoch=$_now_epoch
+        rt_heal_sysfs_drift
+      fi
+
+      if [ "$_samples" -eq 1 ] || [ $((_now_epoch - _last_evt_epoch)) -ge 60 ]; then
+        _first=0
+        [ "$_samples" -eq 1 ] && _first=1
+        _last_evt_epoch=$_now_epoch
+        rt_collect_events "$_first"
+        rt_rotate_if_needed
+        rt_load_settings
+        if [ "$RT_ENABLED" != "1" ]; then
+          break
+        fi
+      fi
     fi
 
-    if [ $((_now_epoch - _last_heal_epoch)) -ge 300 ]; then
-      _last_heal_epoch=$_now_epoch
-      rt_heal_sysfs_drift
-    fi
-
-    if [ "$_samples" -eq 1 ] || [ $((_now_epoch - _last_evt_epoch)) -ge 60 ]; then
-      _first=0
-      [ "$_samples" -eq 1 ] && _first=1
-      _last_evt_epoch=$_now_epoch
-      rt_collect_events "$_first"
-      rt_rotate_if_needed
-      rt_load_settings
-      if [ "$RT_ENABLED" != "1" ]; then
-        break
+    _sleep_iv="$RT_INTERVAL"
+    if [ "$_in_deep" -eq 1 ]; then
+      if [ "$_doze" = "DEEP" ]; then
+        _sleep_iv=60
+      else
+        _sleep_iv=30
       fi
     fi
 
     _sz_kb=$(rt_dir_kb)
-    rt_write_status "running" "$$" "$_started_ts" "$_samples" "$_anom_count" "$RT_INTERVAL" "$_sz_kb" "$_now_ts" "$_flags"
-    sleep "$RT_INTERVAL"
+    rt_write_status "running" "$$" "$_started_ts" "$_samples" "$_anom_count" "$_sleep_iv" "$_sz_kb" "$_now_ts" "$_flags"
+    sleep "$_sleep_iv"
   done
 
   _sz_kb=$(rt_dir_kb)
@@ -1583,6 +1651,7 @@ cmd_daemon_export() {
     echo "vskin=$(read_vskin_c)C quiet=$(read_thermal_c quiet_therm)C BIG=$(read_thermal_c BIG)C MID=$(read_thermal_c MID)C LITTLE=$(read_thermal_c LITTLE)C G3D=$(read_thermal_c G3D)C batt=$(read_thermal_c battery)C batt_ma=$(read_batt_ma)mA batt_pct=$(read_batt_pct)% gpu_mhz=$(read_gpu_mhz)"
     echo "cool: p0=$(read_cool_state thermal-cpufreq-0) p4=$(read_cool_state thermal-cpufreq-1) p6=$(read_cool_state thermal-cpufreq-2) gpu=$(read_cool_state thermal-gpufreq-0)"
     echo "guard: state=$(read_guard_kv state stopped) profile=$(read_guard_kv thermal_profile balanced) zone=$(read_guard_kv thermal_zone OFF) doze=$(read_guard_kv doze_mode gentle)/$(read_guard_kv doze_state ACTIVE) screen=$(read_guard_kv screen on) standby_avg=$(read_guard_kv standby_ma_avg 0)mA cycles=$(read_guard_kv doze_cycles 0) caps=$(read_guard_kv bg_uclamp 512)/$(read_guard_kv p6_lim_mhz 2507)"
+    read_suspend_stats_line
     echo "vendor_sched latency_ns=$(read_first_line /proc/vendor_sched/latency_ns) | sda_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb) | mglru_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms)"
     if command -v dumpsys >/dev/null 2>&1; then
       echo ""
