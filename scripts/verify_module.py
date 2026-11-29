@@ -84,8 +84,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v1.5.1-ci"
-    assert props["versionCode"] == "151"
+    assert props["version"] == "v1.5.2-ci"
+    assert props["versionCode"] == "152"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
 
@@ -216,7 +216,7 @@ export CAVENTUS_NO_DAEMON=1
 mkdir -p "{sb}/proj_export"
 
 sh "{ctl}" init-defaults >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -230,7 +230,7 @@ grep -q '^SF_TUNING_MODE=off$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
 grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
 grep -q '^THERMAL_PROFILE=balanced$' "{sb}/config.env"
-grep -q '^DEEPDOZE_MODE=gentle$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
 grep -q '^DEEPDOZE_GRACE_SEC=45$' "{sb}/config.env"
 grep -q '^DEEPDOZE_SKIP_CHARGING=1$' "{sb}/config.env"
 grep -q '^DISABLE_TRACING=1$' "{sb}/config.env"
@@ -248,7 +248,7 @@ if grep -q '^ro\\.surface_flinger\\.' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.image-dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 
-# 4b. Schema migration tests (v1->v5, v4->v5 & v3->v5 custom preservation)
+# 4b. Schema migration tests (v1->v6, v4->v6, v5->v6 thrash auto-heal & custom preservation)
 cat <<'EOF' > "{sb}/config.env"
 ZRAM_SIZE_MB=4096
 ZRAM_ALGO=lz77eh
@@ -260,7 +260,7 @@ LMKD_SWAP_FREE_LOW_PCT=10
 LMKD_SWAP_UTIL_MAX=95
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -268,7 +268,7 @@ grep -q '^ZRAM_SIZE_MB=6144$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
 grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
 grep -q '^THERMAL_PROFILE=balanced$' "{sb}/config.env"
-grep -q '^DEEPDOZE_MODE=gentle$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
 grep -q '^LMKD_PSI_COMPLETE_MS=500$' "{sb}/config.env"
 grep -q '^LMKD_THRASHING_LIMIT=50$' "{sb}/config.env"
 grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
@@ -284,9 +284,9 @@ VM_SWAPPINESS=60
 VM_WATERMARK_SCALE_FACTOR=85
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
 grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
-grep -q '^DEEPDOZE_MODE=gentle$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
 
 cat <<'EOF' > "{sb}/config.env"
 CONFIG_SCHEMA_VERSION=3
@@ -297,7 +297,7 @@ VM_WATERMARK_SCALE_FACTOR=95
 LMKD_THRASHING_LIMIT=45
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=3072$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
@@ -305,10 +305,48 @@ grep -q '^VM_WATERMARK_SCALE_FACTOR=95$' "{sb}/config.env"
 grep -q '^LMKD_THRASHING_LIMIT=45$' "{sb}/config.env"
 grep -q '^mmd.zram.size=3221225472$' "{sb}/mod/system.prop"
 
+# v5->v6 thrash auto-heal test
+cat <<'EOF' > "{sb}/config.env"
+CONFIG_SCHEMA_VERSION=5
+ZRAM_SIZE_MB=6144
+ZRAM_ALGO=lz77eh
+VM_SWAPPINESS=125
+VM_VFS_CACHE_PRESSURE=160
+IO_READ_AHEAD_KB=384
+LMKD_SWAP_FREE_LOW_PCT=30
+DEEPDOZE_MODE=gentle
+EOF
+sh "{ctl}" migrate-config >/dev/null
+grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
+grep -q '^VM_VFS_CACHE_PRESSURE=100$' "{sb}/config.env"
+grep -q '^IO_READ_AHEAD_KB=256$' "{sb}/config.env"
+grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
+
+# v5->v6 reasonable custom values preserved
+cat <<'EOF' > "{sb}/config.env"
+CONFIG_SCHEMA_VERSION=5
+ZRAM_SIZE_MB=6144
+ZRAM_ALGO=lz77eh
+VM_SWAPPINESS=75
+VM_VFS_CACHE_PRESSURE=95
+IO_READ_AHEAD_KB=128
+LMKD_SWAP_FREE_LOW_PCT=15
+DEEPDOZE_MODE=aggressive
+EOF
+sh "{ctl}" migrate-config >/dev/null
+grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
+grep -q '^VM_VFS_CACHE_PRESSURE=95$' "{sb}/config.env"
+grep -q '^IO_READ_AHEAD_KB=128$' "{sb}/config.env"
+grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
+grep -q '^DEEPDOZE_MODE=aggressive$' "{sb}/config.env"
+
 sh "{ctl}" init-defaults >/dev/null
 
 sh "{ctl}" save-config ZRAM_SIZE_MB=5120 ART_DEX2OAT_FILTER=speed ART_BOOT_PROPS=1 LMKD_PSI_PARTIAL_MS=40 SCHED_PROFILE=ptune SF_TUNING_MODE=ptune IO_READ_AHEAD_KB=0 >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=5$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=5120$' "{sb}/config.env"
 grep -q '^SCHED_PROFILE=ptune$' "{sb}/config.env"
 grep -q '^dalvik.vm.dex2oat-filter=speed$' "{sb}/mod/system.prop"
@@ -350,6 +388,8 @@ for metric in ODREFRESH_HITS LMKD_KILL_HITS SLOW_DISPLAYED_HITS AVC_DENIED_HITS;
   grep -qE "^${{metric}}=[0-9]+$" "{sb}/export/latest-caventus-diag.log"
 done
 grep -qE '^\\[dmesg_bin=.* rc=[0-9]+ raw_lines=[0-9]+\\]$' "{sb}/export/latest-caventus-diag.log"
+grep -q '^suspend_stats:' "{sb}/export/latest-caventus-diag.log"
+grep -q '^\\[top wakeup sources\\]$' "{sb}/export/latest-caventus-diag.log"
 if command -v logcat >/dev/null 2>&1 || [ -x /system/bin/logcat ]; then
   grep -qE '^\\[logcat_bin=.* rc=[0-9]+ raw_lines=[0-9]+\\]$' "{sb}/export/latest-caventus-diag.log"
 fi
@@ -376,11 +416,11 @@ if sh "{ctl}" doze-whitelist-list | grep -q '^com\\.example\\.test$'; then exit 
 
 CAVENTUS_GUARD_MOCK_SCREEN=on CAVENTUS_GUARD_MOCK_VSKIN=38.2 CAVENTUS_GUARD_MOCK_BIG=55.0 CAVENTUS_GUARD_MOCK_BATT=34.0 sh "{ctl}" guard-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
 _gw=0
-while ! sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|gentle\\|on\\|Z1\\|' && [ "$_gw" -lt 10 ]; do
+while ! sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|balanced\\|on\\|Z1\\|' && [ "$_gw" -lt 10 ]; do
   sleep 0.5
   _gw=$((_gw + 1))
 done
-sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|gentle\\|on\\|Z1\\|'
+sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|balanced\\|on\\|Z1\\|'
 sh "{ctl}" guard-stop | grep -q '^STOPPED$'
 [ ! -f "{sb}/guard.pid" ]
 
@@ -391,9 +431,10 @@ if [ -r /proc/sys/vm/swappiness ]; then
   [ "$_rfl_val" = "$(cat /proc/sys/vm/swappiness)" ]
 fi
 
-# 8. Sandbox Realtime Logger Daemon lifecycle, 42-col migration & multi-hour export tests
+# 8. Sandbox Realtime Logger Daemon lifecycle, 42-col migration, dmesg reboot reset & multi-hour export tests
 mkdir -p "{sb}/realtime"
 printf 'ts\\told_col\\n' > "{sb}/realtime/metrics.tsv"
+printf '999999.000000\n' > "{sb}/realtime/.last_dmesg_ts"
 sh "{ctl}" diag-daemon-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
 _dw=0
 while [ "$(awk '!/^(ts|#|$)/ {{c++}} END{{print c+0}}' "{sb}/realtime/metrics.tsv" 2>/dev/null)" -lt 1 ] && [ "$_dw" -lt 10 ]; do
@@ -401,6 +442,7 @@ while [ "$(awk '!/^(ts|#|$)/ {{c++}} END{{print c+0}}' "{sb}/realtime/metrics.ts
   _dw=$((_dw + 1))
 done
 test -f "{sb}/realtime/metrics.tsv.v1.prev"
+awk -v d="$(cat "{sb}/realtime/.last_dmesg_ts" 2>/dev/null || echo 999999)" 'BEGIN {{ exit !(d + 0 < 999999) }}'
 sh "{ctl}" diag-daemon-status | grep -q '^running|'
 test -s "{sb}/realtime/session.meta"
 test -s "{sb}/realtime/metrics.tsv"
@@ -416,9 +458,10 @@ test -s "{sb}/export/latest-caventus-realtime.log"
 for sec in 01 02 03 04 05 06; do
   grep -q "SECTION ${{sec}}:" "{sb}/export/latest-caventus-realtime.log"
 done
-for key in VSKIN_C= THERMAL_ZONES: SCREEN_DOZE: BATTERY_MA:; do
+for key in VSKIN_C= THERMAL_ZONES: SCREEN_DOZE: BATTERY_MA: suspend_stats:; do
   grep -q "$key" "{sb}/export/latest-caventus-realtime.log"
 done
+grep -q '^\\[top wakeup sources\\]$' "{sb}/export/latest-caventus-realtime.log"
 sh "{ctl}" diag-list | grep -q 'caventus-realtime-.*\\.log'
 sh "{ctl}" diag-read --tail=20 | grep -q 'REALTIME TIME-SERIES TELEMETRY'
 sh "{ctl}" diag-daemon-stop | grep -q '^STOPPED$'
@@ -445,7 +488,7 @@ sh "{ctl}" diag-daemon-status | grep -q '^stopped|'
         assert status_data["config"]["SF_TUNING_MODE"] == "ram_safe"
         assert status_data["config"]["MMD_ZRAM_SYNC"] == 1
         assert status_data["config"]["THERMAL_PROFILE"] == "balanced"
-        assert status_data["config"]["DEEPDOZE_MODE"] == "gentle"
+        assert status_data["config"]["DEEPDOZE_MODE"] == "balanced"
         assert status_data["config"]["DEEPDOZE_GRACE_SEC"] == 45
         assert status_data["config"]["DEEPDOZE_SKIP_CHARGING"] == 1
         assert status_data["config"]["DISABLE_TRACING"] == 1

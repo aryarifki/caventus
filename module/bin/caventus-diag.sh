@@ -352,6 +352,45 @@ read_suspend_stats_line() {
   echo "suspend_stats: success=${_ss_ok} fail=${_ss_fl} failed_freeze=${_ss_ff} failed_suspend=${_ss_fs} last_dev=${_ss_ld:-none} last_err=${_ss_le:-0}"
 }
 
+dump_top_wakeup_sources() {
+  echo "[top wakeup sources]"
+  _wus_out=""
+  if [ -r /sys/kernel/debug/wakeup_sources ]; then
+    _wus_out=$(tr -s '\t' '\t' < /sys/kernel/debug/wakeup_sources 2>/dev/null | awk -F'\t' '
+      NR == 1 { next }
+      NF >= 8 {
+        nm = $1; gsub(/^[ \t]+|[ \t]+$/, "", nm);
+        ev = $3 + 0; wk = $4 + 0; tot = $7 + 0; mx = $8 + 0;
+        if (nm == "" || (tot == 0 && wk == 0)) next;
+        score = wk * 10000000 + tot;
+        printf "%015.0f\t%s\twk=%d\ttot_ms=%d\tmax_ms=%d\tev=%d\n", score, nm, wk, tot, mx, ev;
+      }
+    ' 2>/dev/null | sort -rn | head -n 10 | cut -f2- || true)
+  fi
+  if [ -z "$_wus_out" ] && [ -d /sys/class/wakeup ]; then
+    _wus_out=$(for _wd in /sys/class/wakeup/wakeup*; do
+      [ -r "$_wd/name" ] || continue
+      _wn=$(read_first_line "$_wd/name")
+      _ww=$(read_first_line "$_wd/wakeup_count"); is_uint "$_ww" || _ww=0
+      _wt=$(read_first_line "$_wd/total_time_ms"); is_uint "$_wt" || _wt=0
+      _wm=$(read_first_line "$_wd/max_time_ms"); is_uint "$_wm" || _wm=0
+      _we=$(read_first_line "$_wd/event_count"); is_uint "$_we" || _we=0
+      [ "$_wt" -eq 0 ] && [ "$_ww" -eq 0 ] && continue
+      printf '%s\t%s\t%s\t%s\t%s\n' "$_wn" "$_ww" "$_wt" "$_wm" "$_we"
+    done 2>/dev/null | awk -F'\t' '
+      NF >= 5 {
+        score = ($2 + 0) * 10000000 + ($3 + 0);
+        printf "%015.0f\t%s\twk=%d\ttot_ms=%d\tmax_ms=%d\tev=%d\n", score, $1, $2 + 0, $3 + 0, $4 + 0, $5 + 0;
+      }
+    ' 2>/dev/null | sort -rn | head -n 10 | cut -f2- || true)
+  fi
+  if [ -n "$_wus_out" ]; then
+    printf '%s\n' "$_wus_out" | sed 's/^/  /'
+  else
+    echo "  (wakeup_sources unavailable)"
+  fi
+}
+
 cmd_capture() {
   _dur=15
   _iv=3
@@ -517,6 +556,7 @@ cmd_capture() {
     echo "virtual_skin=$(read_vskin_c)C | batt_ma=$(read_batt_ma)mA | batt_pct=$(read_batt_pct)% | gpu_cur=$(read_gpu_mhz)MHz"
     echo "guard: state=$(read_guard_kv state stopped) profile=$(read_guard_kv thermal_profile balanced) zone=$(read_guard_kv thermal_zone OFF) doze=$(read_guard_kv doze_state ACTIVE) screen=$(read_guard_kv screen on) standby_avg=$(read_guard_kv standby_ma_avg 0)mA"
     read_suspend_stats_line
+    dump_top_wakeup_sources
     echo "[thermal_zones]"
     for _tz in /sys/class/thermal/thermal_zone*; do
       [ -r "$_tz/type" ] || continue
@@ -697,6 +737,9 @@ cmd_capture() {
         if [ -s "$_lc_err" ]; then
           echo "[logcat_stderr]"
           cat "$_lc_err" 2>/dev/null || true
+        fi
+        if [ -e /data/adb/modules/ghostgms/system/bin/logcat ] && [ ! -s /data/adb/modules/ghostgms/system/bin/logcat ]; then
+          echo "note: /system/bin/logcat is 0 bytes (masked by KSU module ghostgms; remove stub & reboot to restore LMKD/ANR logcat forensics)"
         fi
       fi
       echo "--- [ART / odrefresh / dex2oat / artd] ---"
@@ -1069,6 +1112,11 @@ rt_collect_events() {
   if [ -s "$_dm_tmp" ]; then
     _last_dm=$(cat "$RT_STATE_DM" 2>/dev/null || echo "-1")
     [ -z "$_last_dm" ] && _last_dm="-1"
+    _cur_up=$(read_uptime_s)
+    if awk -v last="$_last_dm" -v up="$_cur_up" 'BEGIN { exit !(last + 0 > up + 5) }' 2>/dev/null; then
+      _last_dm="-1"
+      printf '%s\n' "-1" > "$RT_STATE_DM" 2>/dev/null || true
+    fi
     _dm_filt="$RT_DIR/.dmf.$$"
     grep -iE 'zram|swap|oom|lmk|thermal|throttle|cpufreq|vendor_sched|mali|ufshcd|avc:|denied|hung_task|blocked for more than|artd|odrefresh|init:.*(lmkd|artd|mmd)|PM: suspend|Freezing of tasks|suspend entry|suspend exit|alarmtimer|WARNING:|Call trace:|BUG:|failed to freeze' "$_dm_tmp" 2>/dev/null | \
       awk -v last="$_last_dm" -v statef="$RT_STATE_DM" '
@@ -1249,6 +1297,13 @@ cmd_daemon_loop() {
 
   rt_load_settings
   rt_write_session_meta
+
+  _boot_up=$(read_uptime_s)
+  _saved_dm=$(cat "$RT_STATE_DM" 2>/dev/null || echo "-1")
+  if awk -v s="$_saved_dm" -v u="$_boot_up" 'BEGIN { exit !(s + 0 > u + 5) }' 2>/dev/null; then
+    printf '%s\n' "-1" > "$RT_STATE_DM" 2>/dev/null || true
+    rm -f "$RT_STATE_LC" 2>/dev/null || true
+  fi
 
   set -- $(rt_read_vmstat_tuple)
   _prev_pin=${1:-0}; _prev_pout=${2:-0}; _prev_maj=${3:-0}
@@ -1650,8 +1705,9 @@ cmd_daemon_export() {
     echo "[thermal & cooling]"
     echo "vskin=$(read_vskin_c)C quiet=$(read_thermal_c quiet_therm)C BIG=$(read_thermal_c BIG)C MID=$(read_thermal_c MID)C LITTLE=$(read_thermal_c LITTLE)C G3D=$(read_thermal_c G3D)C batt=$(read_thermal_c battery)C batt_ma=$(read_batt_ma)mA batt_pct=$(read_batt_pct)% gpu_mhz=$(read_gpu_mhz)"
     echo "cool: p0=$(read_cool_state thermal-cpufreq-0) p4=$(read_cool_state thermal-cpufreq-1) p6=$(read_cool_state thermal-cpufreq-2) gpu=$(read_cool_state thermal-gpufreq-0)"
-    echo "guard: state=$(read_guard_kv state stopped) profile=$(read_guard_kv thermal_profile balanced) zone=$(read_guard_kv thermal_zone OFF) doze=$(read_guard_kv doze_mode gentle)/$(read_guard_kv doze_state ACTIVE) screen=$(read_guard_kv screen on) standby_avg=$(read_guard_kv standby_ma_avg 0)mA cycles=$(read_guard_kv doze_cycles 0) caps=$(read_guard_kv bg_uclamp 512)/$(read_guard_kv p6_lim_mhz 2507)"
+    echo "guard: state=$(read_guard_kv state stopped) profile=$(read_guard_kv thermal_profile balanced) zone=$(read_guard_kv thermal_zone OFF) doze=$(read_guard_kv doze_mode balanced)/$(read_guard_kv doze_state ACTIVE) screen=$(read_guard_kv screen on) standby_avg=$(read_guard_kv standby_ma_avg 0)mA cycles=$(read_guard_kv doze_cycles 0) caps=$(read_guard_kv bg_uclamp 512)/$(read_guard_kv p6_lim_mhz 2507)"
     read_suspend_stats_line
+    dump_top_wakeup_sources
     echo "vendor_sched latency_ns=$(read_first_line /proc/vendor_sched/latency_ns) | sda_ra=$(read_first_line /sys/block/sda/queue/read_ahead_kb) | mglru_ttl=$(read_first_line /sys/kernel/mm/lru_gen/min_ttl_ms)"
     if command -v dumpsys >/dev/null 2>&1; then
       echo ""

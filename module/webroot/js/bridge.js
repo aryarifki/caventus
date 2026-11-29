@@ -120,7 +120,7 @@ let mockState = {
     last_event: 'guard_started',
   },
   config: {
-    CONFIG_SCHEMA_VERSION: 5,
+    CONFIG_SCHEMA_VERSION: 6,
     ZRAM_SIZE_MB: 6144,
     ZRAM_ALGO: 'lz77eh',
     MMD_ZRAM_SYNC: 1,
@@ -146,7 +146,7 @@ let mockState = {
     SF_TUNING_MODE: 'off',
     WATCHDOG_ENABLED: 0,
     THERMAL_PROFILE: 'balanced',
-    DEEPDOZE_MODE: 'gentle',
+    DEEPDOZE_MODE: 'balanced',
     DEEPDOZE_GRACE_SEC: 45,
     DEEPDOZE_SKIP_CHARGING: 1,
     DISABLE_TRACING: 1,

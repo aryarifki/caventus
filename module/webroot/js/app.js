@@ -499,7 +499,7 @@ function syncControlsFromDraft() {
   setChipSelection('chips-GPU_POWER_POLICY', draftConfig.GPU_POWER_POLICY);
   setChipSelection('chips-SF_TUNING_MODE', draftConfig.SF_TUNING_MODE);
   setChipSelection('chips-THERMAL_PROFILE', draftConfig.THERMAL_PROFILE ?? 'balanced');
-  setChipSelection('chips-DEEPDOZE_MODE', draftConfig.DEEPDOZE_MODE ?? 'gentle');
+  setChipSelection('chips-DEEPDOZE_MODE', draftConfig.DEEPDOZE_MODE ?? 'balanced');
   setChipSelection('chips-ART_DEX2OAT_FILTER', draftConfig.ART_DEX2OAT_FILTER);
   setChipSelection('chips-RECOMPILE_SCOPE', draftConfig.RECOMPILE_SCOPE);
   setChipSelection('chips-ACTION_MODE', draftConfig.ACTION_MODE);

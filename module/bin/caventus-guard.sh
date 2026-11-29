@@ -61,7 +61,7 @@ write_node() {
 
 guard_load_settings() {
   THERMAL_PROFILE="balanced"
-  DEEPDOZE_MODE="gentle"
+  DEEPDOZE_MODE="balanced"
   DEEPDOZE_GRACE_SEC=45
   DEEPDOZE_SKIP_CHARGING=1
   IO_READ_AHEAD_KB=256
@@ -509,13 +509,132 @@ apply_zone_caps() {
   CUR_GPU_MAX_MHZ=$(( _gpu / 1000 ))
 }
 
+read_suspend_count() {
+  _sc_val=$(read_first_line "/sys/power/suspend_stats/$1")
+  is_uint "$_sc_val" && { printf '%s' "$_sc_val"; return 0; }
+  printf '0'
+}
+
+read_top_wakeup_source() {
+  _tws=""
+  if [ -r /sys/kernel/debug/wakeup_sources ]; then
+    _tws=$(tr -s '\t' '\t' < /sys/kernel/debug/wakeup_sources 2>/dev/null | awk -F'\t' '
+      NR == 1 { next }
+      NF >= 7 {
+        nm = $1; gsub(/^[ \t]+|[ \t]+$/, "", nm);
+        wk = $4 + 0; tot = $7 + 0;
+        if (nm == "" || nm == "deleted") next;
+        score = wk * 10000000 + tot;
+        if (score > best_score) {
+          best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
+        }
+      }
+      END {
+        if (best_nm != "") {
+          if (best_tot >= 60000) printf "%s(%dm/wk%d)", best_nm, int(best_tot / 60000), best_wk;
+          else printf "%s(%ds/wk%d)", best_nm, int(best_tot / 1000), best_wk;
+        }
+      }
+    ' 2>/dev/null || true)
+  fi
+  if [ -z "$_tws" ] && [ -d /sys/class/wakeup ]; then
+    _tws=$(for _wd in /sys/class/wakeup/wakeup*; do
+      [ -r "$_wd/name" ] || continue
+      _wn=$(read_first_line "$_wd/name")
+      _ww=$(read_first_line "$_wd/wakeup_count"); is_uint "$_ww" || _ww=0
+      _wt=$(read_first_line "$_wd/total_time_ms"); is_uint "$_wt" || _wt=0
+      printf '%s\t%s\t%s\n' "$_wn" "$_ww" "$_wt"
+    done 2>/dev/null | awk -F'\t' '
+      NF >= 3 {
+        nm = $1; wk = $2 + 0; tot = $3 + 0;
+        if (nm == "" || nm == "deleted") next;
+        score = wk * 10000000 + tot;
+        if (score > best_score) {
+          best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
+        }
+      }
+      END {
+        if (best_nm != "") {
+          if (best_tot >= 60000) printf "%s(%dm/wk%d)", best_nm, int(best_tot / 60000), best_wk;
+          else printf "%s(%ds/wk%d)", best_nm, int(best_tot / 1000), best_wk;
+        }
+      }
+    ' 2>/dev/null || true)
+  fi
+  printf '%s' "${_tws:-none}"
+}
+
+list_running_3p_pkgs() {
+  _all_3p="$DOZE_STATE_DIR/.all3p.$$"
+  _run_p="$DOZE_STATE_DIR/.runp.$$"
+  pm list packages -3 2>/dev/null | sed 's/^package://' | sort -u > "$_all_3p" 2>/dev/null || : > "$_all_3p"
+  if ps -A -o NAME >/dev/null 2>&1; then
+    ps -A -o NAME 2>/dev/null | awk -F: 'NR>1 && NF>=1 {print $1}' | sort -u > "$_run_p" 2>/dev/null || : > "$_run_p"
+  else
+    ps -eo comm 2>/dev/null | awk -F: 'NR>1 && NF>=1 {print $1}' | sort -u > "$_run_p" 2>/dev/null || : > "$_run_p"
+  fi
+  _matched=$(awk 'NR==FNR{a[$1]=1; next} a[$1]{print $1}' "$_all_3p" "$_run_p" 2>/dev/null || true)
+  if [ -n "$_matched" ]; then
+    printf '%s\n' "$_matched"
+  else
+    cat "$_all_3p" 2>/dev/null || true
+  fi
+  rm -f "$_all_3p" "$_run_p" 2>/dev/null || true
+}
+
+doze_restrict_pkg() {
+  _dr_mode="$1"
+  _dr_pkg="$2"
+  _dr_touched="$3"
+  _dr_keep="$4"
+  _dr_wlkeep="$5"
+
+  echo "$_dr_pkg" >> "$_dr_touched"
+  case "$_dr_mode" in
+    gentle)
+      am set-standby-bucket "$_dr_pkg" rare >/dev/null 2>&1 || true
+      am make-uid-idle "$_dr_pkg" >/dev/null 2>&1 || true
+      ;;
+    balanced)
+      am set-standby-bucket "$_dr_pkg" restricted >/dev/null 2>&1 || true
+      if command -v cmd >/dev/null 2>&1; then
+        if cmd appops get "$_dr_pkg" RUN_ANY_IN_BACKGROUND 2>/dev/null | grep -qi 'ignore'; then
+          echo "$_dr_pkg" >> "$_dr_keep"
+        else
+          cmd appops set "$_dr_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+        fi
+      fi
+      am make-uid-idle "$_dr_pkg" >/dev/null 2>&1 || true
+      ;;
+    aggressive)
+      am set-standby-bucket "$_dr_pkg" restricted >/dev/null 2>&1 || true
+      if command -v cmd >/dev/null 2>&1; then
+        if cmd appops get "$_dr_pkg" RUN_ANY_IN_BACKGROUND 2>/dev/null | grep -qi 'ignore'; then
+          echo "$_dr_pkg" >> "$_dr_keep"
+        else
+          cmd appops set "$_dr_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+        fi
+        if cmd appops get "$_dr_pkg" WAKE_LOCK 2>/dev/null | grep -qi 'ignore'; then
+          echo "$_dr_pkg" >> "$_dr_wlkeep"
+        else
+          cmd appops set "$_dr_pkg" WAKE_LOCK ignore >/dev/null 2>&1 || true
+        fi
+      fi
+      am set-inactive "$_dr_pkg" true >/dev/null 2>&1 || true
+      am make-uid-idle "$_dr_pkg" >/dev/null 2>&1 || true
+      ;;
+  esac
+}
+
 doze_enter() {
   _dmode="$1"
   mkdir -p "$DOZE_STATE_DIR" 2>/dev/null || true
   _touched="$DOZE_STATE_DIR/touched.pkgs"
   _keep="$DOZE_STATE_DIR/appops_keep.pkgs"
+  _wlkeep="$DOZE_STATE_DIR/wakelock_keep.pkgs"
   : > "$_touched"
   : > "$_keep"
+  : > "$_wlkeep"
 
   _rcnt=0
   if [ "${CAVENTUS_GUARD_DRY_RUN:-0}" = "1" ]; then
@@ -533,42 +652,13 @@ doze_enter() {
   build_effective_whitelist "$_ewl"
 
   if command -v pm >/dev/null 2>&1 && command -v am >/dev/null 2>&1; then
-    for _pkg in $(pm list packages -3 2>/dev/null | sed 's/^package://' || true); do
+    for _pkg in $(list_running_3p_pkgs); do
       valid_pkg_name "$_pkg" || continue
       if grep -qxF "$_pkg" "$_ewl" 2>/dev/null; then
         continue
       fi
-      echo "$_pkg" >> "$_touched"
+      doze_restrict_pkg "$_dmode" "$_pkg" "$_touched" "$_keep" "$_wlkeep"
       _rcnt=$((_rcnt + 1))
-      case "$_dmode" in
-        gentle)
-          am set-standby-bucket "$_pkg" rare >/dev/null 2>&1 || true
-          am make-uid-idle "$_pkg" >/dev/null 2>&1 || true
-          ;;
-        balanced)
-          am set-standby-bucket "$_pkg" restricted >/dev/null 2>&1 || true
-          if command -v cmd >/dev/null 2>&1; then
-            if cmd appops get "$_pkg" RUN_ANY_IN_BACKGROUND 2>/dev/null | grep -qi 'ignore'; then
-              echo "$_pkg" >> "$_keep"
-            else
-              cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
-            fi
-          fi
-          am make-uid-idle "$_pkg" >/dev/null 2>&1 || true
-          ;;
-        aggressive)
-          am set-standby-bucket "$_pkg" restricted >/dev/null 2>&1 || true
-          if command -v cmd >/dev/null 2>&1; then
-            if cmd appops get "$_pkg" RUN_ANY_IN_BACKGROUND 2>/dev/null | grep -qi 'ignore'; then
-              echo "$_pkg" >> "$_keep"
-            else
-              cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
-            fi
-          fi
-          am set-inactive "$_pkg" true >/dev/null 2>&1 || true
-          am make-uid-idle "$_pkg" >/dev/null 2>&1 || true
-          ;;
-      esac
     done
   fi
   rm -f "$_ewl" 2>/dev/null || true
@@ -585,12 +675,28 @@ doze_refire() {
       *) dumpsys deviceidle force-idle deep >/dev/null 2>&1 || true ;;
     esac
   fi
+  _touched="$DOZE_STATE_DIR/touched.pkgs"
+  _keep="$DOZE_STATE_DIR/appops_keep.pkgs"
+  _wlkeep="$DOZE_STATE_DIR/wakelock_keep.pkgs"
+  if command -v pm >/dev/null 2>&1 && command -v am >/dev/null 2>&1; then
+    _ewl="$DOZE_STATE_DIR/.ewl.$$"
+    build_effective_whitelist "$_ewl"
+    for _pkg in $(list_running_3p_pkgs); do
+      valid_pkg_name "$_pkg" || continue
+      grep -qxF "$_pkg" "$_ewl" 2>/dev/null && continue
+      grep -qxF "$_pkg" "$_touched" 2>/dev/null && continue
+      doze_restrict_pkg "$_dmode" "$_pkg" "$_touched" "$_keep" "$_wlkeep"
+      DOZE_RESTRICTED_CNT=$((DOZE_RESTRICTED_CNT + 1))
+    done
+    rm -f "$_ewl" 2>/dev/null || true
+  fi
 }
 
 doze_exit() {
-  _dmode="${1:-gentle}"
+  _dmode="${1:-balanced}"
   _touched="$DOZE_STATE_DIR/touched.pkgs"
   _keep="$DOZE_STATE_DIR/appops_keep.pkgs"
+  _wlkeep="$DOZE_STATE_DIR/wakelock_keep.pkgs"
   _restored=0
 
   if [ "${CAVENTUS_GUARD_DRY_RUN:-0}" != "1" ]; then
@@ -611,6 +717,11 @@ doze_exit() {
             ;;
         esac
         if [ "$_dmode" = "aggressive" ]; then
+          if command -v cmd >/dev/null 2>&1; then
+            if ! grep -qxF "$_pkg" "$_wlkeep" 2>/dev/null; then
+              cmd appops set "$_pkg" WAKE_LOCK allow >/dev/null 2>&1 || true
+            fi
+          fi
           am set-inactive "$_pkg" false >/dev/null 2>&1 || true
         fi
         _restored=$((_restored + 1))
@@ -620,7 +731,7 @@ doze_exit() {
     _restored=$(wc -l < "$_touched" 2>/dev/null | tr -d ' ' || echo 0)
   fi
 
-  rm -f "$_touched" "$_keep" 2>/dev/null || true
+  rm -f "$_touched" "$_keep" "$_wlkeep" 2>/dev/null || true
   DOZE_RESTORED_CNT="$_restored"
   DOZE_RESTRICTED_CNT=0
 }
@@ -731,6 +842,8 @@ cmd_loop() {
   _screen_off_since=0
   _doze_entered_epoch=0
   _doze_entered_pct=0
+  _doze_susp_ok=0
+  _doze_susp_fl=0
   _last_refire_epoch=0
   _last_cfg_epoch=0
   _last_heal_epoch=$(date +%s 2>/dev/null || echo 0)
@@ -830,6 +943,8 @@ cmd_loop() {
             _doze_state="DEEP"
             _doze_entered_epoch=$_now_epoch
             _doze_entered_pct=$_bpct
+            _doze_susp_ok=$(read_suspend_count success)
+            _doze_susp_fl=$(read_suspend_count fail)
             _last_refire_epoch=$_now_epoch
             _stby_settled=0
             _doze_cycles=$((_doze_cycles + 1))
@@ -870,6 +985,11 @@ cmd_loop() {
       if [ "$_doze_state" = "DEEP" ]; then
         _dur=$((_now_epoch - _doze_entered_epoch))
         _drop=$((_doze_entered_pct - _bpct))
+        _ds_ok=$(( $(read_suspend_count success) - _doze_susp_ok ))
+        _ds_fl=$(( $(read_suspend_count fail) - _doze_susp_fl ))
+        [ "$_ds_ok" -lt 0 ] && _ds_ok=0
+        [ "$_ds_fl" -lt 0 ] && _ds_fl=0
+        _top_wk=$(read_top_wakeup_source)
         doze_exit "$DEEPDOZE_MODE"
         _cur_zone="Z0"
         _new_zone=$(decide_thermal_zone "$THERMAL_PROFILE" "$_cur_zone" "$_vsk" "$_big" "$_batc")
@@ -878,7 +998,7 @@ cmd_loop() {
         _doze_state="ACTIVE"
         _screen_off_since=0
         _last_evt="doze_exit_${_dur}s_r${DOZE_RESTORED_CNT}"
-        rt_event "[doze_exit] duration=${_dur}s mode=${DEEPDOZE_MODE} batt_drop=${_drop}% standby_ma_avg=${_stby_avg}mA restored=${DOZE_RESTORED_CNT} zone=${_cur_zone}"
+        rt_event "[doze_exit] duration=${_dur}s mode=${DEEPDOZE_MODE} batt_drop=${_drop}% standby_ma_avg=${_stby_avg}mA susp_ok=+${_ds_ok} susp_fail=+${_ds_fl} top_wake=${_top_wk} restored=${DOZE_RESTORED_CNT} zone=${_cur_zone}"
       elif [ "$_doze_state" = "GRACE" ]; then
         _doze_state="ACTIVE"
         _screen_off_since=0

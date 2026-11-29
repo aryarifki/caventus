@@ -18,7 +18,7 @@ LOCK_FILE="${CAVENTUS_LOCK_FILE:-/data/adb/caventus/recompile.lock}"
 WATCHDOG_PID_FILE="${CAVENTUS_WATCHDOG_PID_FILE:-/data/adb/caventus/watchdog.pid}"
 
 set_defaults() {
-  CONFIG_SCHEMA_VERSION=5
+  CONFIG_SCHEMA_VERSION=6
   ZRAM_SIZE_MB=6144
   ZRAM_ALGO=lz77eh
   MMD_ZRAM_SYNC=1
@@ -44,7 +44,7 @@ set_defaults() {
   SF_TUNING_MODE=off
   WATCHDOG_ENABLED=0
   THERMAL_PROFILE=balanced
-  DEEPDOZE_MODE=gentle
+  DEEPDOZE_MODE=balanced
   DEEPDOZE_GRACE_SEC=45
   DEEPDOZE_SKIP_CHARGING=1
   DISABLE_TRACING=1
@@ -905,7 +905,7 @@ cmd_save_config() {
         ;;
     esac
   done
-  CONFIG_SCHEMA_VERSION=5
+  CONFIG_SCHEMA_VERSION=6
   write_config_file
   sync_system_prop
   apply_live_props
@@ -915,7 +915,7 @@ cmd_save_config() {
 migrate_config_if_needed() {
   [ -f "$CONFIG_ENV" ] || return 0
   is_uint "$CONFIG_SCHEMA_VERSION" || CONFIG_SCHEMA_VERSION=1
-  [ "$CONFIG_SCHEMA_VERSION" -lt 5 ] || return 0
+  [ "$CONFIG_SCHEMA_VERSION" -lt 6 ] || return 0
 
   _old_ver="$CONFIG_SCHEMA_VERSION"
   if [ "$_old_ver" -lt 2 ]; then
@@ -937,11 +937,26 @@ migrate_config_if_needed() {
       85|55) VM_WATERMARK_SCALE_FACTOR=50 ;;
     esac
   fi
+  if [ "$_old_ver" -lt 6 ]; then
+    if is_uint "$VM_SWAPPINESS" && [ "$VM_SWAPPINESS" -gt 100 ]; then
+      VM_SWAPPINESS=60
+    fi
+    if is_uint "$VM_VFS_CACHE_PRESSURE" && [ "$VM_VFS_CACHE_PRESSURE" -gt 120 ]; then
+      VM_VFS_CACHE_PRESSURE=100
+    fi
+    if is_uint "$IO_READ_AHEAD_KB" && [ "$IO_READ_AHEAD_KB" -gt 256 ]; then
+      IO_READ_AHEAD_KB=256
+    fi
+    if is_uint "$LMKD_SWAP_FREE_LOW_PCT" && [ "$LMKD_SWAP_FREE_LOW_PCT" -gt 20 ]; then
+      LMKD_SWAP_FREE_LOW_PCT=15
+    fi
+    [ "$DEEPDOZE_MODE" = "gentle" ] && DEEPDOZE_MODE="balanced"
+  fi
 
-  CONFIG_SCHEMA_VERSION=5
+  CONFIG_SCHEMA_VERSION=6
   write_config_file
   sync_system_prop
-  log_msg "Migrated config.env schema v${_old_ver} -> v5 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, vm=${VM_SWAPPINESS}/${VM_WATERMARK_SCALE_FACTOR}, thermal=${THERMAL_PROFILE}, doze=${DEEPDOZE_MODE}/${DEEPDOZE_GRACE_SEC}s, tracing_off=${DISABLE_TRACING})."
+  log_msg "Migrated config.env schema v${_old_ver} -> v6 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, vm=${VM_SWAPPINESS}/${VM_WATERMARK_SCALE_FACTOR}/vfs=${VM_VFS_CACHE_PRESSURE}, ra=${IO_READ_AHEAD_KB}KB, thermal=${THERMAL_PROFILE}, doze=${DEEPDOZE_MODE}/${DEEPDOZE_GRACE_SEC}s)."
 }
 
 cmd_migrate_config() {

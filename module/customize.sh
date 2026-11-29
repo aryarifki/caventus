@@ -53,14 +53,18 @@ set_perm "$MODPATH/bin/caventus-guard.sh" 0 0 0755
 [ -d "$MODPATH/webroot" ] && set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
 
 if [ -d /data/adb/modules/deepdoze_enforcer ] && [ ! -f /data/adb/modules/deepdoze_enforcer/disable ]; then
-  ui_print "! Note: deepdoze_enforcer is enabled; Caventus v1.5.1-ci already"
-  ui_print "  includes gentle DeepDoze + GS101 thermal guard (disable old module)."
+  ui_print "! Note: deepdoze_enforcer is enabled; Caventus v1.5.2-ci already"
+  ui_print "  includes balanced DeepDoze + GS101 thermal guard (disable old module)."
+fi
+if [ -e /data/adb/modules/ghostgms/system/bin/logcat ] && [ ! -s /data/adb/modules/ghostgms/system/bin/logcat ]; then
+  ui_print "! Note: ghostgms masks /system/bin/logcat with a 0-byte stub."
+  ui_print "  Remove ghostgms/.../logcat & reboot for LMKD/ANR logcat forensics."
 fi
 
 ui_print "----------------------------------------------"
-ui_print "- Installed v1.5.1-ci cleanly (CI build, overlay-free)."
+ui_print "- Installed v1.5.2-ci cleanly (CI build, overlay-free)."
 ui_print "- GS101 VIRTUAL-SKIN smooth thermal guard (balanced)"
-ui_print "  + Gentle DeepDoze (notifications preserved, auto-whitelist)."
+ui_print "  + Balanced DeepDoze (notifications preserved, schema v6 auto-heal)."
 ui_print "- Always-on 42-col realtime logger + auto anti-drift"
 ui_print "  (/data/adb/caventus/realtime/, 5-min sysfs guard)."
 ui_print "- 6 GB lz77eh + huge_idle writeback, VM wm=50/swap=60."

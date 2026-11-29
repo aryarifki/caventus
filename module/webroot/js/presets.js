@@ -105,7 +105,7 @@ export const TUNING_PRESETS = {
     SF_TUNING_MODE: 'off',
     WATCHDOG_ENABLED: 0,
     THERMAL_PROFILE: 'balanced',
-    DEEPDOZE_MODE: 'gentle',
+    DEEPDOZE_MODE: 'balanced',
     DEEPDOZE_GRACE_SEC: 45,
     DEEPDOZE_SKIP_CHARGING: 1,
     DISABLE_TRACING: 1,
