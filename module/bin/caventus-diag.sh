@@ -26,6 +26,7 @@ RT_METRICS="$RT_DIR/metrics.tsv"
 RT_ANOM="$RT_DIR/anomalies.log"
 RT_EVENTS="$RT_DIR/events.log"
 RT_STATUS="$RT_DIR/daemon.status"
+_RT_STATUS_TARGET="$RT_STATUS"
 RT_STATE_DM="$RT_DIR/.last_dmesg_ts"
 RT_STATE_LC="$RT_DIR/.last_lc_line"
 
@@ -929,8 +930,23 @@ rt_dir_kb() {
   awk -v b="$_tot_b" 'BEGIN { printf "%.0f\n", int((b + 1023) / 1024) }'
 }
 
+rt_init_tmpfs_status_link() {
+  _RT_STATUS_TARGET="$RT_STATUS"
+  if [ -z "${CAVENTUS_RT_DIR:-}" ] && [ -w /dev ]; then
+    mkdir -p /dev/.caventus 2>/dev/null || true
+    if [ -d /dev/.caventus ] && [ -w /dev/.caventus ]; then
+      _RT_STATUS_TARGET="/dev/.caventus/daemon.status"
+      mkdir -p "$RT_DIR" 2>/dev/null || true
+      if [ ! -L "$RT_STATUS" ] || [ "$(readlink "$RT_STATUS" 2>/dev/null || true)" != "$_RT_STATUS_TARGET" ]; then
+        rm -f "$RT_STATUS" 2>/dev/null || true
+        ln -s "$_RT_STATUS_TARGET" "$RT_STATUS" 2>/dev/null || _RT_STATUS_TARGET="$RT_STATUS"
+      fi
+    fi
+  fi
+}
+
 rt_write_status() {
-  _st_tmp="${RT_STATUS}.tmp.$$"
+  _st_tmp="${_RT_STATUS_TARGET}.tmp.$$"
   cat <<EOF > "$_st_tmp"
 state=$1
 pid=$2
@@ -942,7 +958,7 @@ size_kb=$7
 last_ts=$8
 last_flags=$9
 EOF
-  mv -f "$_st_tmp" "$RT_STATUS" 2>/dev/null || true
+  mv -f "$_st_tmp" "$_RT_STATUS_TARGET" 2>/dev/null || true
 }
 
 rt_read_status_field() {
@@ -1118,7 +1134,8 @@ rt_collect_events() {
       printf '%s\n' "-1" > "$RT_STATE_DM" 2>/dev/null || true
     fi
     _dm_filt="$RT_DIR/.dmf.$$"
-    grep -iE 'zram|swap|oom|lmk|thermal|throttle|cpufreq|vendor_sched|mali|ufshcd|avc:|denied|hung_task|blocked for more than|artd|odrefresh|init:.*(lmkd|artd|mmd)|PM: suspend|Freezing of tasks|suspend entry|suspend exit|alarmtimer|WARNING:|Call trace:|BUG:|failed to freeze' "$_dm_tmp" 2>/dev/null | \
+    grep -iE 'zram|swap|oom|lmk|thermal|throttle|cpufreq|vendor_sched|mali|ufshcd|avc:[[:space:]]+denied|denied|hung_task|blocked for more than|artd|odrefresh|init:.*(lmkd|artd|mmd)|PM: suspend|Freezing of tasks|suspend entry|suspend exit|alarmtimer|WARNING:|Call trace:|BUG:|failed to freeze' "$_dm_tmp" 2>/dev/null | \
+      grep -ivE 'avc:[[:space:]]+granted' | \
       awk -v last="$_last_dm" -v statef="$RT_STATE_DM" '
         {
           ts = -1;
@@ -1209,8 +1226,12 @@ rt_write_anomaly_snapshot() {
       ps -eo pid,rss,s,comm 2>/dev/null | awk 'NR==1{print; next} {print | "sort -k2 -rn | head -n 15"}' || true
     fi
     if command -v dumpsys >/dev/null 2>&1; then
-      echo "[dumpsys meminfo compact]"
-      dump_meminfo_compact 20
+      case ",$_reason," in
+        *,CHECKPOINT_10M,*|*,LOWMEM,*|*,SWAPFULL,*|*,THRASH,*|*,PSI_MEM,*|*,ALLOCSTALL,*|*,OOM,*)
+          echo "[dumpsys meminfo compact]"
+          dump_meminfo_compact 20
+          ;;
+      esac
     fi
     echo ""
   } >> "$RT_ANOM" 2>/dev/null || true
@@ -1288,8 +1309,26 @@ rt_heal_sysfs_drift() {
   fi
 }
 
+rt_read_guard_all() {
+  _gstate="stopped"; _scr="on"; _tzone="OFF"; _doze="ACTIVE"
+  _gbgu="512"; _gp6l="2507"; _gvsk="0.0"
+  [ -r "$GUARD_STATUS_FILE" ] || return 0
+  while IFS='=' read -r _gk _gv || [ -n "$_gk" ]; do
+    case "$_gk" in
+      state)        [ -n "$_gv" ] && _gstate="$_gv" ;;
+      screen)       [ -n "$_gv" ] && _scr="$_gv" ;;
+      thermal_zone) [ -n "$_gv" ] && _tzone="$_gv" ;;
+      doze_state)   [ -n "$_gv" ] && _doze="$_gv" ;;
+      bg_uclamp)    [ -n "$_gv" ] && _gbgu="$_gv" ;;
+      p6_lim_mhz)   [ -n "$_gv" ] && _gp6l="$_gv" ;;
+      vskin_c)      [ -n "$_gv" ] && _gvsk="$_gv" ;;
+    esac
+  done < "$GUARD_STATUS_FILE"
+}
+
 cmd_daemon_loop() {
   mkdir -p "$RT_DIR" 2>/dev/null || true
+  rt_init_tmpfs_status_link
   echo "$$" > "$RT_PID_FILE"
   echo -900 > "/proc/$$/oom_score_adj" 2>/dev/null || true
   renice -n 5 "$$" >/dev/null 2>&1 || true
@@ -1388,14 +1427,8 @@ cmd_daemon_loop() {
     _bma=$(read_batt_ma)
     _bpct=$(read_batt_pct)
 
-    _gstate=$(read_guard_kv state stopped)
+    rt_read_guard_all
     if [ "$_gstate" = "running" ]; then
-      _scr=$(read_guard_kv screen on)
-      _tzone=$(read_guard_kv thermal_zone OFF)
-      _doze=$(read_guard_kv doze_state ACTIVE)
-      _gbgu=$(read_guard_kv bg_uclamp 512)
-      _gp6l=$(read_guard_kv p6_lim_mhz 2507)
-      _gvsk=$(read_guard_kv vskin_c "$_vskin_c")
       [ "$_vskin_c" = "0.0" ] && [ "$_gvsk" != "0.0" ] && _vskin_c="$_gvsk"
       _gcaps="${_gbgu}/${_gp6l}"
     else
@@ -1416,8 +1449,8 @@ cmd_daemon_loop() {
       -v big="$_big_c" -v vsk="$_vskin_c" -v c0="$_c0_n" -v c2="$_c2_n" '
       BEGIN {
         f = "";
-        if ((big + 0 >= 72.0) || (c0 + 0 >= 7) || (c2 + 0 >= 11)) f = f ",THERMAL";
-        if (vsk + 0 >= 41.0) f = f ",VSKIN_CLIFF";
+        if ((big + 0 >= 80.0) || (c0 + 0 >= 7) || (c2 + 0 >= 11)) f = f ",THERMAL";
+        if (vsk + 0 >= 43.0) f = f ",VSKIN_CLIFF";
         if ((ma + 0 > 0) && (ma + 0 <= 500)) f = f ",LOWMEM";
         if ((st + 0 > 0) && ((su * 100 / st) >= 95)) f = f ",SWAPFULL";
         if ((dm + 0 >= 15000) && ((dm + 0) / (dt + 0) >= 1500)) f = f ",THRASH";
@@ -1429,6 +1462,7 @@ cmd_daemon_loop() {
         print (f == "" ? "OK" : f);
       }')
 
+    [ ! -s "$RT_METRICS" ] && rt_metrics_header > "$RT_METRICS"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$_now_ts" "$_up_s" "$_ma_mb" "$_mf_mb" "$_ca_mb" "$_an_mb" "$_su_mb" "$_st_mb" \
       "$_zorig_mb" "$_zcomp_mb" "$_zmem_mb" "$_bd_cnt" \
@@ -1464,10 +1498,18 @@ cmd_daemon_loop() {
             fi
             ;;
         esac
-      elif [ $((_now_epoch - _last_anom_epoch)) -ge 60 ]; then
-        _anom_count=$((_anom_count + 1))
-        _last_anom_epoch=$_now_epoch
-        rt_write_anomaly_snapshot "$_flags"
+      else
+        _anom_cd=300
+        case ",$_flags," in
+          *,OOM,*|*,LOWMEM,*|*,SWAPFULL,*|*,PSI_MEM,*|*,PSI_IO,*|*,THRASH,*|*,ALLOCSTALL,*)
+            _anom_cd=60
+            ;;
+        esac
+        if [ $((_now_epoch - _last_anom_epoch)) -ge "$_anom_cd" ]; then
+          _anom_count=$((_anom_count + 1))
+          _last_anom_epoch=$_now_epoch
+          rt_write_anomaly_snapshot "$_flags"
+        fi
       fi
     fi
 

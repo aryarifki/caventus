@@ -11,6 +11,7 @@ CONFIG_ENV="${CAVENTUS_CONFIG_ENV:-/data/adb/caventus/config.env}"
 LOG_FILE="${CAVENTUS_LOG_FILE:-/data/adb/caventus/caventus.log}"
 GUARD_PID_FILE="${CAVENTUS_GUARD_PID_FILE:-/data/adb/caventus/guard.pid}"
 GUARD_STATUS_FILE="${CAVENTUS_GUARD_STATUS_FILE:-/data/adb/caventus/guard.status}"
+_GUARD_STATUS_TARGET="$GUARD_STATUS_FILE"
 WHITELIST_FILE="${CAVENTUS_WHITELIST_FILE:-/data/adb/caventus/doze-whitelist.txt}"
 DOZE_STATE_DIR="${CAVENTUS_DOZE_STATE_DIR:-/data/adb/caventus/doze-state}"
 RT_DIR="${CAVENTUS_RT_DIR:-/data/adb/caventus/realtime}"
@@ -21,6 +22,45 @@ is_uint() {
     ''|*[!0-9]*) return 1 ;;
     *) return 0 ;;
   esac
+}
+
+is_int() {
+  case "$1" in
+    ''|-) return 1 ;;
+    -*)
+      case "${1#-}" in
+        ''|*[!0-9]*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+    *[!0-9]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+to_deci() {
+  _td_s="$1"
+  _td_neg=0
+  case "$_td_s" in
+    -*) _td_neg=1; _td_s="${_td_s#-}" ;;
+  esac
+  case "$_td_s" in
+    *.*)
+      _td_i="${_td_s%%.*}"
+      _td_f="${_td_s#*.}"
+      _td_d="${_td_f%"${_td_f#?}"}"
+      ;;
+    *)
+      _td_i="$_td_s"
+      _td_d="0"
+      ;;
+  esac
+  [ -z "$_td_i" ] && _td_i=0
+  is_uint "$_td_i" || _td_i=0
+  is_uint "$_td_d" || _td_d=0
+  _td_val=$(( _td_i * 10 + _td_d ))
+  [ "$_td_neg" = "1" ] && _td_val=$(( -_td_val ))
+  printf '%s' "$_td_val"
 }
 
 in_range() {
@@ -166,20 +206,17 @@ init_sensor_paths() {
   BATT_CURR="/sys/class/power_supply/battery/current_now"
   BATT_CAP="/sys/class/power_supply/battery/capacity"
   BATT_STAT="/sys/class/power_supply/battery/status"
+  BATT_CHG_CTR="/sys/class/power_supply/battery/charge_counter"
 }
 
 read_tz_mc_path() {
   _p="$1"
   if [ -n "$_p" ] && [ -r "$_p" ]; then
     _raw=$(read_first_line "$_p")
-    case "$_raw" in
-      -*|[0-9]*)
-        if awk -v x="$_raw" 'BEGIN { exit !(x ~ /^-?[0-9]+$/) }' 2>/dev/null; then
-          printf '%s' "$_raw"
-          return 0
-        fi
-        ;;
-    esac
+    if is_int "$_raw"; then
+      printf '%s' "$_raw"
+      return 0
+    fi
   fi
   printf '0'
 }
@@ -190,7 +227,17 @@ read_tz_c_from_path() {
     printf '0.0'
     return 0
   fi
-  awk -v t="$_mc" 'BEGIN { if (t > 200 || t < -200) printf "%.1f", t / 1000.0; else printf "%.1f", t + 0 }'
+  _sign=""
+  if [ "$_mc" -lt 0 ]; then
+    _sign="-"
+    _mc=$(( -_mc ))
+  fi
+  if [ "$_mc" -gt 200 ]; then
+    _round=$(( (_mc + 50) / 100 ))
+    printf '%s%d.%d' "$_sign" "$(( _round / 10 ))" "$(( _round % 10 ))"
+  else
+    printf '%s%d.0' "$_sign" "$_mc"
+  fi
 }
 
 # Replicates /vendor/etc/thermal_info_config.json VIRTUAL-SKIN formula
@@ -238,10 +285,38 @@ compute_vskin_c() {
 read_batt_ma() {
   if [ -r "$BATT_CURR" ]; then
     _raw=$(read_first_line "$BATT_CURR")
-    awk -v c="${_raw:-0}" 'BEGIN { if (c ~ /^-?[0-9]+$/) printf "%.0f", c / 1000.0; else printf "0" }'
-  else
-    printf '0'
+    if is_int "$_raw"; then
+      if [ "$_raw" -lt 0 ]; then
+        printf '%s' "$(( (_raw - 500) / 1000 ))"
+      else
+        printf '%s' "$(( (_raw + 500) / 1000 ))"
+      fi
+      return 0
+    fi
   fi
+  printf '0'
+}
+
+read_batt_uah() {
+  if [ -n "${CAVENTUS_GUARD_MOCK_CHARGE_UAH:-}" ]; then
+    is_uint "$CAVENTUS_GUARD_MOCK_CHARGE_UAH" && { printf '%s' "$CAVENTUS_GUARD_MOCK_CHARGE_UAH"; return 0; }
+    printf '0'
+    return 0
+  fi
+  if [ -r "${BATT_CHG_CTR:-/sys/class/power_supply/battery/charge_counter}" ]; then
+    _uah=$(read_first_line "${BATT_CHG_CTR:-/sys/class/power_supply/battery/charge_counter}")
+    is_uint "$_uah" && { printf '%s' "$_uah"; return 0; }
+  fi
+  printf '0'
+}
+
+calc_cycle_ma_from_uah() {
+  _duah="$1"
+  _dur="$2"
+  is_uint "$_duah" || { printf '0'; return 0; }
+  is_uint "$_dur" || { printf '0'; return 0; }
+  [ "$_dur" -gt 0 ] || { printf '0'; return 0; }
+  awk -v u="$_duah" -v d="$_dur" 'BEGIN { printf "%.0f", (u * 3600.0) / (d * 1000.0) }'
 }
 
 read_batt_pct() {
@@ -423,9 +498,9 @@ zone_rank() {
 decide_thermal_zone() {
   _prof="${1:-balanced}"
   _cur="${2:-Z0}"
-  _vsk="${3:-0}"
-  _big="${4:-0}"
-  _bat="${5:-0}"
+  _vsk=$(to_deci "${3:-0}")
+  _big=$(to_deci "${4:-0}")
+  _bat=$(to_deci "${5:-0}")
 
   if [ "$_prof" = "off" ]; then
     printf 'OFF'
@@ -441,39 +516,47 @@ decide_thermal_zone() {
 
   case "$_prof" in
     cool)
-      _e1v="35.5"; _e1b="68.0"; _e1t="37.0"
-      _e2v="38.0"; _e2b="74.0"; _e2t="39.5"
-      _e3v="41.0"; _e3b="80.0"; _e3t="42.0"
+      _e1v=355; _e1b=680; _e1t=370
+      _e2v=380; _e2b=740; _e2t=395
+      _e3v=410; _e3b=800; _e3t=420
       ;;
     performance)
-      _e1v="39.5"; _e1b="76.0"; _e1t="40.0"
-      _e2v="42.0"; _e2b="82.0"; _e2t="42.5"
-      _e3v="44.5"; _e3b="88.0"; _e3t="45.0"
+      _e1v=395; _e1b=760; _e1t=400
+      _e2v=420; _e2b=820; _e2t=425
+      _e3v=445; _e3b=880; _e3t=450
       ;;
     *)
-      _e1v="37.5"; _e1b="72.0"; _e1t="38.5"
-      _e2v="40.0"; _e2b="78.0"; _e2t="41.0"
-      _e3v="43.0"; _e3b="85.0"; _e3t="43.5"
+      _e1v=375; _e1b=720; _e1t=385
+      _e2v=400; _e2b=780; _e2t=410
+      _e3v=430; _e3b=850; _e3t=435
       ;;
   esac
 
-  awk -v cz="$_cz" -v vsk="$_vsk" -v big="$_big" -v bat="$_bat" \
-      -v e1v="$_e1v" -v e1b="$_e1b" -v e1t="$_e1t" \
-      -v e2v="$_e2v" -v e2b="$_e2b" -v e2t="$_e2t" \
-      -v e3v="$_e3v" -v e3b="$_e3b" -v e3t="$_e3t" '
-    BEGIN {
-      v = vsk + 0; b = big + 0; t = bat + 0;
-      hot3 = (v >= e3v || b >= e3b || t >= e3t);
-      hot2 = (v >= e2v || b >= e2b || t >= e2t);
-      hot1 = (v >= e1v || b >= e1b || t >= e1t);
-      stay3 = (v >= (e3v - 2.0) || b >= (e3b - 2.0) || t >= (e3t - 2.0));
-      stay2 = (v >= (e2v - 1.5) || b >= (e2b - 1.5) || t >= (e2t - 1.5));
-      stay1 = (v >= (e1v - 1.5) || b >= (e1b - 1.5) || t >= (e1t - 1.5));
-      if (hot3 || (cz >= 3 && stay3)) printf "Z3";
-      else if (hot2 || (cz >= 2 && stay2)) printf "Z2";
-      else if (hot1 || (cz >= 1 && stay1)) printf "Z1";
-      else printf "Z0";
-    }'
+  if [ "$_vsk" -ge "$_e3v" ] || [ "$_big" -ge "$_e3b" ] || [ "$_bat" -ge "$_e3t" ]; then
+    printf 'Z3'; return 0
+  fi
+  if [ "$_cz" -ge 3 ]; then
+    if [ "$_vsk" -ge $(( _e3v - 20 )) ] || [ "$_big" -ge $(( _e3b - 20 )) ] || [ "$_bat" -ge $(( _e3t - 20 )) ]; then
+      printf 'Z3'; return 0
+    fi
+  fi
+  if [ "$_vsk" -ge "$_e2v" ] || [ "$_big" -ge "$_e2b" ] || [ "$_bat" -ge "$_e2t" ]; then
+    printf 'Z2'; return 0
+  fi
+  if [ "$_cz" -ge 2 ]; then
+    if [ "$_vsk" -ge $(( _e2v - 15 )) ] || [ "$_big" -ge $(( _e2b - 15 )) ] || [ "$_bat" -ge $(( _e2t - 15 )) ]; then
+      printf 'Z2'; return 0
+    fi
+  fi
+  if [ "$_vsk" -ge "$_e1v" ] || [ "$_big" -ge "$_e1b" ] || [ "$_bat" -ge "$_e1t" ]; then
+    printf 'Z1'; return 0
+  fi
+  if [ "$_cz" -ge 1 ]; then
+    if [ "$_vsk" -ge $(( _e1v - 15 )) ] || [ "$_big" -ge $(( _e1b - 15 )) ] || [ "$_bat" -ge $(( _e1t - 15 )) ]; then
+      printf 'Z1'; return 0
+    fi
+  fi
+  printf 'Z0'
 }
 
 apply_zone_caps() {
@@ -532,53 +615,83 @@ read_suspend_count() {
   printf '0'
 }
 
-read_top_wakeup_source() {
-  _tws=""
+snapshot_wakeup_sources() {
+  _dst="$1"
+  : > "$_dst" 2>/dev/null || return 1
   _ws_file="${CAVENTUS_WAKEUP_SOURCES_FILE:-/sys/kernel/debug/wakeup_sources}"
   if [ -r "$_ws_file" ]; then
-    _tws=$(tr -s '\t' '\t' < "$_ws_file" 2>/dev/null | awk -F'\t' '
+    tr -s '\t' '\t' < "$_ws_file" 2>/dev/null | awk -F'\t' '
       NR == 1 { next }
       NF >= 7 {
         nm = $1; gsub(/^[ \t]+|[ \t]+$/, "", nm);
         wk = $4 + 0; tot = $7 + 0;
         if (nm == "" || nm == "deleted" || nm == "epollm33:system_server" || nm == "fts_tp") next;
-        score = tot + wk * 1000;
-        if (score > best_score) {
-          best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
-        }
+        printf "%s\t%d\t%d\n", nm, wk, tot;
       }
-      END {
-        if (best_nm != "") {
-          if (best_tot >= 60000) printf "%s(%dm/wk%d)", best_nm, int(best_tot / 60000), best_wk;
-          else printf "%s(%ds/wk%d)", best_nm, int(best_tot / 1000), best_wk;
-        }
-      }
-    ' 2>/dev/null || true)
+    ' > "$_dst" 2>/dev/null || true
+    [ -s "$_dst" ] && return 0
   fi
-  if [ -z "$_tws" ] && [ -z "${CAVENTUS_WAKEUP_SOURCES_FILE:-}" ] && [ -d /sys/class/wakeup ]; then
-    _tws=$(for _wd in /sys/class/wakeup/wakeup*; do
+  if [ -z "${CAVENTUS_WAKEUP_SOURCES_FILE:-}" ] && [ -d /sys/class/wakeup ]; then
+    for _wd in /sys/class/wakeup/wakeup*; do
       [ -r "$_wd/name" ] || continue
       _wn=$(read_first_line "$_wd/name")
+      [ -z "$_wn" ] || [ "$_wn" = "deleted" ] || [ "$_wn" = "epollm33:system_server" ] || [ "$_wn" = "fts_tp" ] && continue
       _ww=$(read_first_line "$_wd/wakeup_count"); is_uint "$_ww" || _ww=0
       _wt=$(read_first_line "$_wd/total_time_ms"); is_uint "$_wt" || _wt=0
       printf '%s\t%s\t%s\n' "$_wn" "$_ww" "$_wt"
-    done 2>/dev/null | awk -F'\t' '
-      NF >= 3 {
-        nm = $1; wk = $2 + 0; tot = $3 + 0;
-        if (nm == "" || nm == "deleted" || nm == "epollm33:system_server" || nm == "fts_tp") next;
-        score = tot + wk * 1000;
-        if (score > best_score) {
-          best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
-        }
-      }
-      END {
-        if (best_nm != "") {
-          if (best_tot >= 60000) printf "%s(%dm/wk%d)", best_nm, int(best_tot / 60000), best_wk;
-          else printf "%s(%ds/wk%d)", best_nm, int(best_tot / 1000), best_wk;
-        }
-      }
-    ' 2>/dev/null || true)
+    done > "$_dst" 2>/dev/null || true
   fi
+  return 0
+}
+
+read_top_wakeup_source() {
+  _base="${1:-}"
+  _cur_ws="$DOZE_STATE_DIR/.ws_cur.$$"
+  mkdir -p "$DOZE_STATE_DIR" 2>/dev/null || true
+  snapshot_wakeup_sources "$_cur_ws"
+  _tws=""
+  if [ -s "$_cur_ws" ]; then
+    if [ -n "$_base" ] && [ -r "$_base" ] && [ -s "$_base" ]; then
+      _tws=$(awk -F'\t' '
+        NR == FNR { b_wk[$1] = $2 + 0; b_tot[$1] = $3 + 0; next }
+        {
+          nm = $1; c_wk = $2 + 0; c_tot = $3 + 0;
+          wk = ($1 in b_wk) ? (c_wk - b_wk[nm]) : c_wk;
+          tot = ($1 in b_tot) ? (c_tot - b_tot[nm]) : c_tot;
+          if (wk <= 0 && tot <= 0) next;
+          if (wk < 0) wk = 0;
+          if (tot < 0) tot = 0;
+          score = tot + wk * 1000;
+          if (score > best_score) {
+            best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
+          }
+        }
+        END {
+          if (best_nm != "") {
+            if (best_tot >= 60000) printf "%s(%dm/wk%d)", best_nm, int(best_tot / 60000), best_wk;
+            else printf "%s(%ds/wk%d)", best_nm, int(best_tot / 1000), best_wk;
+          }
+        }
+      ' "$_base" "$_cur_ws" 2>/dev/null || true)
+    else
+      _tws=$(awk -F'\t' '
+        {
+          nm = $1; wk = $2 + 0; tot = $3 + 0;
+          score = tot + wk * 1000;
+          if (score > best_score) {
+            best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
+          }
+        }
+        END {
+          if (best_nm != "") {
+            if (best_tot >= 60000) printf "%s(%dm/wk%d)", best_nm, int(best_tot / 60000), best_wk;
+            else printf "%s(%ds/wk%d)", best_nm, int(best_tot / 1000), best_wk;
+          }
+        }
+      ' "$_cur_ws" 2>/dev/null || true)
+    fi
+  fi
+  rm -f "$_cur_ws" 2>/dev/null || true
   printf '%s' "${_tws:-none}"
 }
 
@@ -606,7 +719,20 @@ doze_restrict_pkg() {
   _dr_touched="$3"
   _dr_keep="$4"
   _dr_wlkeep="$5"
+  _dr_bkkeep="$6"
 
+  _orig_b="working_set"
+  if command -v am >/dev/null 2>&1; then
+    _braw=$(am get-standby-bucket "$_dr_pkg" 2>/dev/null | tr -d '\r\n' || echo "")
+    case "$_braw" in
+      5|10) _orig_b="active" ;;
+      20)   _orig_b="working_set" ;;
+      30)   _orig_b="frequent" ;;
+      40)   _orig_b="rare" ;;
+      45)   _orig_b="restricted" ;;
+    esac
+  fi
+  echo "$_dr_pkg $_orig_b" >> "$_dr_bkkeep"
   echo "$_dr_pkg" >> "$_dr_touched"
   case "$_dr_mode" in
     gentle)
@@ -650,17 +776,22 @@ doze_enter() {
   _touched="$DOZE_STATE_DIR/touched.pkgs"
   _keep="$DOZE_STATE_DIR/appops_keep.pkgs"
   _wlkeep="$DOZE_STATE_DIR/wakelock_keep.pkgs"
+  _bkkeep="$DOZE_STATE_DIR/buckets.pkgs"
   : > "$_touched"
   : > "$_keep"
   : > "$_wlkeep"
+  : > "$_bkkeep"
 
   _rcnt=0
   if [ "${CAVENTUS_GUARD_DRY_RUN:-0}" = "1" ]; then
     echo "dryrun.sample.pkg" > "$_touched"
+    echo "dryrun.sample.pkg working_set" > "$_bkkeep"
     _rcnt=1
     DOZE_RESTRICTED_CNT="$_rcnt"
     return 0
   fi
+
+  snapshot_wakeup_sources "$DOZE_STATE_DIR/wakeup_enter.tsv"
 
   if command -v dumpsys >/dev/null 2>&1; then
     dumpsys deviceidle force-idle deep >/dev/null 2>&1 || true
@@ -675,7 +806,7 @@ doze_enter() {
       if grep -qxF "$_pkg" "$_ewl" 2>/dev/null; then
         continue
       fi
-      doze_restrict_pkg "$_dmode" "$_pkg" "$_touched" "$_keep" "$_wlkeep"
+      doze_restrict_pkg "$_dmode" "$_pkg" "$_touched" "$_keep" "$_wlkeep" "$_bkkeep"
       _rcnt=$((_rcnt + 1))
     done
   fi
@@ -689,13 +820,14 @@ doze_refire() {
   if command -v dumpsys >/dev/null 2>&1; then
     _cur_idle=$(dumpsys deviceidle get deep 2>/dev/null || echo "")
     case "$_cur_idle" in
-      *IDLE*) ;;
+      *IDLE*) return 0 ;;
       *) dumpsys deviceidle force-idle deep >/dev/null 2>&1 || true ;;
     esac
   fi
   _touched="$DOZE_STATE_DIR/touched.pkgs"
   _keep="$DOZE_STATE_DIR/appops_keep.pkgs"
   _wlkeep="$DOZE_STATE_DIR/wakelock_keep.pkgs"
+  _bkkeep="$DOZE_STATE_DIR/buckets.pkgs"
   if command -v pm >/dev/null 2>&1 && command -v am >/dev/null 2>&1; then
     _ewl="$DOZE_STATE_DIR/.ewl.$$"
     build_effective_whitelist "$_ewl"
@@ -703,7 +835,7 @@ doze_refire() {
       valid_pkg_name "$_pkg" || continue
       grep -qxF "$_pkg" "$_ewl" 2>/dev/null && continue
       grep -qxF "$_pkg" "$_touched" 2>/dev/null && continue
-      doze_restrict_pkg "$_dmode" "$_pkg" "$_touched" "$_keep" "$_wlkeep"
+      doze_restrict_pkg "$_dmode" "$_pkg" "$_touched" "$_keep" "$_wlkeep" "$_bkkeep"
       DOZE_RESTRICTED_CNT=$((DOZE_RESTRICTED_CNT + 1))
     done
     rm -f "$_ewl" 2>/dev/null || true
@@ -715,6 +847,7 @@ doze_exit() {
   _touched="$DOZE_STATE_DIR/touched.pkgs"
   _keep="$DOZE_STATE_DIR/appops_keep.pkgs"
   _wlkeep="$DOZE_STATE_DIR/wakelock_keep.pkgs"
+  _bkkeep="$DOZE_STATE_DIR/buckets.pkgs"
   _restored=0
 
   if [ "${CAVENTUS_GUARD_DRY_RUN:-0}" != "1" ]; then
@@ -724,7 +857,12 @@ doze_exit() {
     if [ -r "$_touched" ] && command -v am >/dev/null 2>&1; then
       while IFS= read -r _pkg || [ -n "$_pkg" ]; do
         valid_pkg_name "$_pkg" || continue
-        am set-standby-bucket "$_pkg" active >/dev/null 2>&1 || true
+        _restore_b=""
+        if [ -r "$_bkkeep" ]; then
+          _restore_b=$(awk -v p="$_pkg" '$1==p{print $2; exit}' "$_bkkeep" 2>/dev/null || echo "")
+        fi
+        [ -n "$_restore_b" ] || _restore_b="working_set"
+        am set-standby-bucket "$_pkg" "$_restore_b" >/dev/null 2>&1 || true
         case "$_dmode" in
           balanced|aggressive)
             if command -v cmd >/dev/null 2>&1; then
@@ -749,7 +887,7 @@ doze_exit() {
     _restored=$(wc -l < "$_touched" 2>/dev/null | tr -d ' ' || echo 0)
   fi
 
-  rm -f "$_touched" "$_keep" "$_wlkeep" 2>/dev/null || true
+  rm -f "$_touched" "$_keep" "$_wlkeep" "$_bkkeep" "$DOZE_STATE_DIR/wakeup_enter.tsv" 2>/dev/null || true
   DOZE_RESTORED_CNT="$_restored"
   DOZE_RESTRICTED_CNT=0
 }
@@ -788,10 +926,26 @@ guard_heal_sysfs_drift() {
   fi
 }
 
+init_tmpfs_status_link() {
+  _GUARD_STATUS_TARGET="$GUARD_STATUS_FILE"
+  if [ -z "${CAVENTUS_GUARD_STATUS_FILE:-}" ] && [ -w /dev ]; then
+    mkdir -p /dev/.caventus 2>/dev/null || true
+    if [ -d /dev/.caventus ] && [ -w /dev/.caventus ]; then
+      _GUARD_STATUS_TARGET="/dev/.caventus/guard.status"
+      _sdir=$(dirname "$GUARD_STATUS_FILE")
+      mkdir -p "$_sdir" 2>/dev/null || true
+      if [ ! -L "$GUARD_STATUS_FILE" ] || [ "$(readlink "$GUARD_STATUS_FILE" 2>/dev/null || true)" != "$_GUARD_STATUS_TARGET" ]; then
+        rm -f "$GUARD_STATUS_FILE" 2>/dev/null || true
+        ln -s "$_GUARD_STATUS_TARGET" "$GUARD_STATUS_FILE" 2>/dev/null || _GUARD_STATUS_TARGET="$GUARD_STATUS_FILE"
+      fi
+    fi
+  fi
+}
+
 write_guard_status() {
-  _sdir=$(dirname "$GUARD_STATUS_FILE")
+  _sdir=$(dirname "$_GUARD_STATUS_TARGET")
   mkdir -p "$_sdir" 2>/dev/null || true
-  _gst="${GUARD_STATUS_FILE}.tmp.$$"
+  _gst="${_GUARD_STATUS_TARGET}.tmp.$$"
   cat <<EOF > "$_gst"
 state=$1
 pid=$2
@@ -818,7 +972,7 @@ gpu_max_mhz=${22}
 last_ts=${23}
 last_event=${24}
 EOF
-  mv -f "$_gst" "$GUARD_STATUS_FILE" 2>/dev/null || true
+  mv -f "$_gst" "$_GUARD_STATUS_TARGET" 2>/dev/null || true
 }
 
 read_status_kv() {
@@ -840,6 +994,7 @@ cmd_loop() {
 
   guard_load_settings
   init_sensor_paths
+  init_tmpfs_status_link
   ensure_whitelist
 
   # Crash-safe recovery if previous boot/daemon left DeepDoze state dirty
@@ -860,8 +1015,12 @@ cmd_loop() {
   _screen_off_since=0
   _doze_entered_epoch=0
   _doze_entered_pct=0
+  _doze_entered_uah=0
   _doze_susp_ok=0
   _doze_susp_fl=0
+  _cyc_ma_sum=0
+  _cyc_ma_cnt=0
+  _cyc_ma_avg=0
   _last_refire_epoch=0
   _last_cfg_epoch=0
   _last_heal_epoch=$(date +%s 2>/dev/null || echo 0)
@@ -900,9 +1059,48 @@ cmd_loop() {
   is_uint "$_poll_s" || _poll_s=2
   [ "$_poll_s" -lt 1 ] && _poll_s=1
 
-  _doze_poll_s="${CAVENTUS_GUARD_DOZE_POLL_SEC:-10}"
-  is_uint "$_doze_poll_s" || _doze_poll_s=10
+  _doze_poll_s="${CAVENTUS_GUARD_DOZE_POLL_SEC:-30}"
+  is_uint "$_doze_poll_s" || _doze_poll_s=30
   [ "$_doze_poll_s" -lt 1 ] && _doze_poll_s=1
+
+  finish_doze_cycle() {
+    _fdc_reason="${1:-}"
+    _dur=$((_now_epoch - _doze_entered_epoch))
+    [ "$_dur" -lt 0 ] && _dur=0
+    _drop=$((_doze_entered_pct - _bpct))
+    [ "$_drop" -lt 0 ] && _drop=0
+    _ds_ok=$(( $(read_suspend_count success) - _doze_susp_ok ))
+    _ds_fl=$(( $(read_suspend_count fail) - _doze_susp_fl ))
+    [ "$_ds_ok" -lt 0 ] && _ds_ok=0
+    [ "$_ds_fl" -lt 0 ] && _ds_fl=0
+    _exit_uah=$(read_batt_uah)
+    _cyc_ma=0
+    if [ "$_doze_entered_uah" -gt 0 ] && [ "$_exit_uah" -gt 0 ] && [ "$_doze_entered_uah" -gt "$_exit_uah" ] && [ "$_dur" -ge 60 ]; then
+      _cyc_ma=$(calc_cycle_ma_from_uah $((_doze_entered_uah - _exit_uah)) "$_dur")
+    elif [ "$_cyc_ma_avg" -gt 0 ]; then
+      _cyc_ma="$_cyc_ma_avg"
+    fi
+    if [ "$_cyc_ma" -gt 0 ]; then
+      _stby_sum=$((_stby_sum + _cyc_ma))
+      _stby_cnt=$((_stby_cnt + 1))
+      _stby_avg=$((_stby_sum / _stby_cnt))
+      if [ "$_stby_cnt" -eq 1 ] || [ "$_cyc_ma" -lt "$_stby_min" ]; then _stby_min=$_cyc_ma; fi
+      if [ "$_cyc_ma" -gt "$_stby_max" ]; then _stby_max=$_cyc_ma; fi
+    fi
+    _top_wk=$(read_top_wakeup_source "$DOZE_STATE_DIR/wakeup_enter.tsv")
+    doze_exit "$DEEPDOZE_MODE"
+    _cur_zone="Z0"
+    _new_zone=$(decide_thermal_zone "$THERMAL_PROFILE" "$_cur_zone" "$_vsk" "$_big" "$_batc")
+    _cur_zone="$_new_zone"
+    apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone"
+    _doze_state="ACTIVE"
+    _screen_off_since=0
+    _big_hot_streak=0
+    _last_evt="doze_exit_${_dur}s_r${DOZE_RESTORED_CNT}"
+    _r_sfx=""
+    [ -n "$_fdc_reason" ] && _r_sfx=" reason=$_fdc_reason"
+    rt_event "[doze_exit] duration=${_dur}s mode=${DEEPDOZE_MODE} batt_drop=${_drop}% standby_ma_avg=${_stby_avg}mA cycle_ma_avg=${_cyc_ma}mA susp_ok=+${_ds_ok} susp_fail=+${_ds_fl} top_wake=${_top_wk} restored=${DOZE_RESTORED_CNT} zone=${_cur_zone}${_r_sfx}"
+  }
 
   while true; do
     _now_epoch=$(date +%s 2>/dev/null || echo 0)
@@ -962,6 +1160,10 @@ cmd_loop() {
             _doze_state="DEEP"
             _doze_entered_epoch=$_now_epoch
             _doze_entered_pct=$_bpct
+            _doze_entered_uah=$(read_batt_uah)
+            _cyc_ma_sum=0
+            _cyc_ma_cnt=0
+            _cyc_ma_avg=0
             _doze_susp_ok=$(read_suspend_count success)
             _doze_susp_fl=$(read_suspend_count fail)
             _last_refire_epoch=$_now_epoch
@@ -975,50 +1177,34 @@ cmd_loop() {
           fi
         fi
       elif [ "$_doze_state" = "DEEP" ]; then
-        if [ "$_stby_settled" = "0" ] && [ $((_now_epoch - _doze_entered_epoch)) -ge 60 ] && [ "${_bma:-0}" -le 0 ] 2>/dev/null; then
-          _stby_settled=1
-          _abs_ma=$(awk -v m="$_bma" 'BEGIN { if (m < 0) printf "%.0f", -m; else printf "%.0f", m }')
-          _stby_sum=$(awk -v s="$_stby_sum" -v a="$_abs_ma" 'BEGIN { printf "%.0f", s + a }')
-          _stby_cnt=$((_stby_cnt + 1))
-          _stby_avg=$(awk -v s="$_stby_sum" -v c="$_stby_cnt" 'BEGIN { printf "%.0f", s / c }')
-          if [ "$_stby_cnt" -eq 1 ] || [ "$_abs_ma" -lt "$_stby_min" ]; then _stby_min=$_abs_ma; fi
-          if [ "$_abs_ma" -gt "$_stby_max" ]; then _stby_max=$_abs_ma; fi
-        fi
-        if [ $((_now_epoch - _last_refire_epoch)) -ge 900 ]; then
-          _last_refire_epoch=$_now_epoch
-          doze_refire "$DEEPDOZE_MODE"
-          if [ "${_bma:-0}" -le 0 ] 2>/dev/null; then
-            _abs_ma=$(awk -v m="$_bma" 'BEGIN { if (m < 0) printf "%.0f", -m; else printf "%.0f", m }')
-            _stby_sum=$(awk -v s="$_stby_sum" -v a="$_abs_ma" 'BEGIN { printf "%.0f", s + a }')
-            _stby_cnt=$((_stby_cnt + 1))
-            _stby_avg=$(awk -v s="$_stby_sum" -v c="$_stby_cnt" 'BEGIN { printf "%.0f", s / c }')
-            if [ "$_stby_cnt" -eq 1 ] || [ "$_abs_ma" -lt "$_stby_min" ]; then _stby_min=$_abs_ma; fi
-            if [ "$_abs_ma" -gt "$_stby_max" ]; then _stby_max=$_abs_ma; fi
+        if [ "$DEEPDOZE_SKIP_CHARGING" = "1" ] && [ "$_chg" = "1" ]; then
+          finish_doze_cycle "charging"
+        else
+          if [ "$_stby_settled" = "0" ] && [ $((_now_epoch - _doze_entered_epoch)) -ge 60 ] && [ "${_bma:-0}" -le 0 ] 2>/dev/null; then
+            _stby_settled=1
+            [ "$_bma" -lt 0 ] && _abs_ma=$(( -_bma )) || _abs_ma="$_bma"
+            _cyc_ma_sum=$((_cyc_ma_sum + _abs_ma))
+            _cyc_ma_cnt=$((_cyc_ma_cnt + 1))
+            _cyc_ma_avg=$((_cyc_ma_sum / _cyc_ma_cnt))
           fi
-          _idle_m=$(( (_now_epoch - _doze_entered_epoch) / 60 ))
-          _last_evt="doze_refire_c${_doze_cycles}"
-          rt_event "[doze_refire] cycle=${_doze_cycles} idle_min=${_idle_m} batt_pct=${_bpct}% batt_ma=${_bma}mA standby_avg=${_stby_avg}mA"
+          if [ $((_now_epoch - _last_refire_epoch)) -ge 1800 ]; then
+            if [ "${_bma:-0}" -le 0 ] 2>/dev/null; then
+              [ "$_bma" -lt 0 ] && _abs_ma=$(( -_bma )) || _abs_ma="$_bma"
+              _cyc_ma_sum=$((_cyc_ma_sum + _abs_ma))
+              _cyc_ma_cnt=$((_cyc_ma_cnt + 1))
+              _cyc_ma_avg=$((_cyc_ma_sum / _cyc_ma_cnt))
+            fi
+            _last_refire_epoch=$_now_epoch
+            doze_refire "$DEEPDOZE_MODE"
+            _idle_m=$(( (_now_epoch - _doze_entered_epoch) / 60 ))
+            _last_evt="doze_refire_c${_doze_cycles}"
+            rt_event "[doze_refire] cycle=${_doze_cycles} idle_min=${_idle_m} batt_pct=${_bpct}% batt_ma=${_bma}mA cycle_avg=${_cyc_ma_avg}mA standby_avg=${_stby_avg}mA"
+          fi
         fi
       fi
     else
       if [ "$_doze_state" = "DEEP" ]; then
-        _dur=$((_now_epoch - _doze_entered_epoch))
-        _drop=$((_doze_entered_pct - _bpct))
-        _ds_ok=$(( $(read_suspend_count success) - _doze_susp_ok ))
-        _ds_fl=$(( $(read_suspend_count fail) - _doze_susp_fl ))
-        [ "$_ds_ok" -lt 0 ] && _ds_ok=0
-        [ "$_ds_fl" -lt 0 ] && _ds_fl=0
-        _top_wk=$(read_top_wakeup_source)
-        doze_exit "$DEEPDOZE_MODE"
-        _cur_zone="Z0"
-        _new_zone=$(decide_thermal_zone "$THERMAL_PROFILE" "$_cur_zone" "$_vsk" "$_big" "$_batc")
-        _cur_zone="$_new_zone"
-        apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone"
-        _doze_state="ACTIVE"
-        _screen_off_since=0
-        _big_hot_streak=0
-        _last_evt="doze_exit_${_dur}s_r${DOZE_RESTORED_CNT}"
-        rt_event "[doze_exit] duration=${_dur}s mode=${DEEPDOZE_MODE} batt_drop=${_drop}% standby_ma_avg=${_stby_avg}mA susp_ok=+${_ds_ok} susp_fail=+${_ds_fl} top_wake=${_top_wk} restored=${DOZE_RESTORED_CNT} zone=${_cur_zone}"
+        finish_doze_cycle
       elif [ "$_doze_state" = "GRACE" ]; then
         _doze_state="ACTIVE"
         _screen_off_since=0
@@ -1059,7 +1245,7 @@ cmd_loop() {
     fi
 
     _status_sig="${_scr_label}|${_cur_zone}|${_doze_state}|${_last_evt}"
-    if [ "$_doze_state" != "DEEP" ] || [ "$_status_sig" != "$_last_status_sig" ] || [ $((_now_epoch - _last_status_epoch)) -ge 300 ]; then
+    if [ "$_status_sig" != "$_last_status_sig" ] || { [ "$_doze_state" != "DEEP" ] && [ $((_now_epoch - _last_status_epoch)) -ge 10 ]; } || [ $((_now_epoch - _last_status_epoch)) -ge 300 ]; then
       _last_status_epoch=$_now_epoch
       _last_status_sig="$_status_sig"
       write_guard_status "running" "$$" "$_started_ts" "$THERMAL_PROFILE" "$DEEPDOZE_MODE" \

@@ -25,8 +25,8 @@ REQUIRED_SYSTEM_PROPS = {
     "ro.lmk.use_minfree_levels": "false",
     "ro.lmk.psi_partial_stall_ms": "70",
     "ro.lmk.psi_complete_stall_ms": "500",
-    "ro.lmk.thrashing_limit": "50",
-    "ro.lmk.swap_free_low_percentage": "15",
+    "ro.lmk.thrashing_limit": "35",
+    "ro.lmk.swap_free_low_percentage": "20",
     "ro.lmk.swap_util_max": "90",
     "mmd.zram.enabled": "true",
     "mmd.zram.size": "6442450944",
@@ -84,8 +84,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v1.0.0"
-    assert props["versionCode"] == "160"
+    assert props["version"] == "v1.0.1-ci"
+    assert props["versionCode"] == "161"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
 
@@ -216,7 +216,7 @@ export CAVENTUS_NO_DAEMON=1
 mkdir -p "{sb}/proj_export"
 
 sh "{ctl}" init-defaults >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -240,15 +240,15 @@ grep -q '^mmd.zram.size=6442450944$' "{sb}/mod/system.prop"
 grep -q '^mmd.zram.writeback.huge_idle.enabled=true$' "{sb}/mod/system.prop"
 grep -q '^persist.traced.enable=0$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.psi_complete_stall_ms=500$' "{sb}/mod/system.prop"
-grep -q '^ro.lmk.thrashing_limit=50$' "{sb}/mod/system.prop"
-grep -q '^ro.lmk.swap_free_low_percentage=15$' "{sb}/mod/system.prop"
+grep -q '^ro.lmk.thrashing_limit=35$' "{sb}/mod/system.prop"
+grep -q '^ro.lmk.swap_free_low_percentage=20$' "{sb}/mod/system.prop"
 grep -q '^ro.lmk.swap_util_max=90$' "{sb}/mod/system.prop"
 grep -q '^ZRAM_SIZE_MB=6144$' "{sb}/config.env"
 if grep -q '^ro\\.surface_flinger\\.' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 if grep -q '^dalvik\\.vm\\.image-dex2oat-filter=' "{sb}/mod/system.prop"; then exit 1; fi
 
-# 4b. Schema migration tests (v1->v6, v4->v6, v5->v6 thrash auto-heal & custom preservation)
+# 4b. Schema migration tests (v1->v7, v4->v7, v5->v7 thrash auto-heal & v6->v7 custom preservation)
 cat <<'EOF' > "{sb}/config.env"
 ZRAM_SIZE_MB=4096
 ZRAM_ALGO=lz77eh
@@ -260,7 +260,7 @@ LMKD_SWAP_FREE_LOW_PCT=10
 LMKD_SWAP_UTIL_MAX=95
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -270,8 +270,8 @@ grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
 grep -q '^THERMAL_PROFILE=balanced$' "{sb}/config.env"
 grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
 grep -q '^LMKD_PSI_COMPLETE_MS=500$' "{sb}/config.env"
-grep -q '^LMKD_THRASHING_LIMIT=50$' "{sb}/config.env"
-grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
+grep -q '^LMKD_THRASHING_LIMIT=35$' "{sb}/config.env"
+grep -q '^LMKD_SWAP_FREE_LOW_PCT=20$' "{sb}/config.env"
 grep -q '^LMKD_SWAP_UTIL_MAX=90$' "{sb}/config.env"
 grep -q '^mmd.zram.size=6442450944$' "{sb}/mod/system.prop"
 grep -q '^mmd.zram.writeback.huge_idle.enabled=true$' "{sb}/mod/system.prop"
@@ -284,7 +284,7 @@ VM_SWAPPINESS=60
 VM_WATERMARK_SCALE_FACTOR=85
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
 grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
 grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
 
@@ -297,7 +297,7 @@ VM_WATERMARK_SCALE_FACTOR=95
 LMKD_THRASHING_LIMIT=45
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=3072$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
@@ -305,7 +305,7 @@ grep -q '^VM_WATERMARK_SCALE_FACTOR=95$' "{sb}/config.env"
 grep -q '^LMKD_THRASHING_LIMIT=45$' "{sb}/config.env"
 grep -q '^mmd.zram.size=3221225472$' "{sb}/mod/system.prop"
 
-# v5->v6 thrash auto-heal test
+# v5->v7 thrash auto-heal test
 cat <<'EOF' > "{sb}/config.env"
 CONFIG_SCHEMA_VERSION=5
 ZRAM_SIZE_MB=6144
@@ -317,36 +317,50 @@ LMKD_SWAP_FREE_LOW_PCT=30
 DEEPDOZE_MODE=gentle
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
 grep -q '^VM_VFS_CACHE_PRESSURE=100$' "{sb}/config.env"
 grep -q '^IO_READ_AHEAD_KB=256$' "{sb}/config.env"
-grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
+grep -q '^LMKD_SWAP_FREE_LOW_PCT=20$' "{sb}/config.env"
 grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
 
-# v5->v6 reasonable custom values preserved
+# v6->v7 old defaults migrate to 35/20, custom values preserved
 cat <<'EOF' > "{sb}/config.env"
-CONFIG_SCHEMA_VERSION=5
+CONFIG_SCHEMA_VERSION=6
+ZRAM_SIZE_MB=6144
+ZRAM_ALGO=lz77eh
+LMKD_THRASHING_LIMIT=50
+LMKD_SWAP_FREE_LOW_PCT=15
+EOF
+sh "{ctl}" migrate-config >/dev/null
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^LMKD_THRASHING_LIMIT=35$' "{sb}/config.env"
+grep -q '^LMKD_SWAP_FREE_LOW_PCT=20$' "{sb}/config.env"
+
+cat <<'EOF' > "{sb}/config.env"
+CONFIG_SCHEMA_VERSION=6
 ZRAM_SIZE_MB=6144
 ZRAM_ALGO=lz77eh
 VM_SWAPPINESS=75
 VM_VFS_CACHE_PRESSURE=95
 IO_READ_AHEAD_KB=128
-LMKD_SWAP_FREE_LOW_PCT=15
+LMKD_THRASHING_LIMIT=42
+LMKD_SWAP_FREE_LOW_PCT=18
 DEEPDOZE_MODE=aggressive
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
 grep -q '^VM_VFS_CACHE_PRESSURE=95$' "{sb}/config.env"
 grep -q '^IO_READ_AHEAD_KB=128$' "{sb}/config.env"
-grep -q '^LMKD_SWAP_FREE_LOW_PCT=15$' "{sb}/config.env"
+grep -q '^LMKD_THRASHING_LIMIT=42$' "{sb}/config.env"
+grep -q '^LMKD_SWAP_FREE_LOW_PCT=18$' "{sb}/config.env"
 grep -q '^DEEPDOZE_MODE=aggressive$' "{sb}/config.env"
 
 sh "{ctl}" init-defaults >/dev/null
 
 sh "{ctl}" save-config ZRAM_SIZE_MB=5120 ART_DEX2OAT_FILTER=speed ART_BOOT_PROPS=1 LMKD_PSI_PARTIAL_MS=40 SCHED_PROFILE=ptune SF_TUNING_MODE=ptune IO_READ_AHEAD_KB=0 >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=6$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=5120$' "{sb}/config.env"
 grep -q '^SCHED_PROFILE=ptune$' "{sb}/config.env"
 grep -q '^dalvik.vm.dex2oat-filter=speed$' "{sb}/mod/system.prop"
@@ -439,8 +453,22 @@ epollm33:system_server		0	2688701	6182	0	0	9000	3	0	0
 fts_tp		0	836516	1891	0	0	19182000	84957	0	0
 s5100_wake_lock		0	3166	407	0	0	12792000	1027658	0	0
 EOF
-_top_wk_test=$(CAVENTUS_SOURCE_ONLY=1 CAVENTUS_WAKEUP_SOURCES_FILE="{sb}/mock_wakeup_sources" sh -c '. "{guard}" && read_top_wakeup_source')
+_top_wk_test=$(CAVENTUS_SOURCE_ONLY=1 CAVENTUS_WAKEUP_SOURCES_FILE="{sb}/mock_wakeup_sources" CAVENTUS_DOZE_STATE_DIR="{sb}/doze-state" sh -c '. "{guard}" && read_top_wakeup_source')
 [ "$_top_wk_test" = "s5100_wake_lock(213m/wk407)" ]
+
+# 7c2. Regression check: delta read_top_wakeup_source ignores unchanged s5100_wake_lock and picks alarmtimer delta
+CAVENTUS_SOURCE_ONLY=1 CAVENTUS_WAKEUP_SOURCES_FILE="{sb}/mock_wakeup_sources" CAVENTUS_DOZE_STATE_DIR="{sb}/doze-state" sh -c '. "{guard}" && snapshot_wakeup_sources "{sb}/ws_base.tsv"'
+cat <<'EOF' > "{sb}/mock_wakeup_sources_after"
+name		active_count	event_count	wakeup_count	expire_count	active_since	total_time	max_time	last_change	prevent_suspend_time
+s5100_wake_lock		0	3166	407	0	0	12792000	1027658	0	0
+alarmtimer		0	20	12	0	0	24000	2000	0	0
+EOF
+_delta_wk_test=$(CAVENTUS_SOURCE_ONLY=1 CAVENTUS_WAKEUP_SOURCES_FILE="{sb}/mock_wakeup_sources_after" CAVENTUS_DOZE_STATE_DIR="{sb}/doze-state" sh -c '. "{guard}" && read_top_wakeup_source "{sb}/ws_base.tsv"')
+[ "$_delta_wk_test" = "alarmtimer(24s/wk12)" ]
+
+# 7c3. Regression check: calc_cycle_ma_from_uah coulomb math (415000 uAh / 8300s = 180 mA)
+_cma_test=$(CAVENTUS_SOURCE_ONLY=1 sh -c '. "{guard}" && calc_cycle_ma_from_uah 415000 8300')
+[ "$_cma_test" = "180" ]
 
 # 7d. Regression check: big_c spike debounce keeps cool vskin=36.0 in Z0 on initial big=88.0 spike
 CAVENTUS_GUARD_MOCK_SCREEN=on CAVENTUS_GUARD_MOCK_VSKIN=36.0 CAVENTUS_GUARD_MOCK_BIG=88.0 CAVENTUS_GUARD_MOCK_BATT=34.0 CAVENTUS_GUARD_BIG_DEBOUNCE=5 sh "{ctl}" guard-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
@@ -489,6 +517,11 @@ sh "{ctl}" diag-read --tail=20 | grep -q 'REALTIME TIME-SERIES TELEMETRY'
 sh "{ctl}" diag-daemon-stop | grep -q '^STOPPED$'
 sh "{ctl}" diag-daemon-status | grep -q '^stopped|'
 [ ! -f "{sb}/diag-daemon.pid" ]
+
+# 8b. Regression check: avc: granted is excluded while avc: denied is retained
+_avc_res=$(printf '[14710.36] type=1400 audit(1:1): avc:  granted  {{ execute }} for comm="App"\n[14711.00] type=1400 audit(1:2): avc:  denied  {{ read }} for comm="Bad"\n' | grep -iE 'avc:[[:space:]]+denied|denied' | grep -ivE 'avc:[[:space:]]+granted' || true)
+echo "$_avc_res" | grep -q 'avc:  denied'
+if echo "$_avc_res" | grep -q 'avc:  granted'; then exit 1; fi
 """
         res = subprocess.run(["sh", "-c", test_script], capture_output=True, text=True)
         if res.returncode != 0:
