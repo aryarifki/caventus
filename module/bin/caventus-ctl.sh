@@ -18,7 +18,7 @@ LOCK_FILE="${CAVENTUS_LOCK_FILE:-/data/adb/caventus/recompile.lock}"
 WATCHDOG_PID_FILE="${CAVENTUS_WATCHDOG_PID_FILE:-/data/adb/caventus/watchdog.pid}"
 
 set_defaults() {
-  CONFIG_SCHEMA_VERSION=6
+  CONFIG_SCHEMA_VERSION=7
   ZRAM_SIZE_MB=6144
   ZRAM_ALGO=lz77eh
   MMD_ZRAM_SYNC=1
@@ -54,9 +54,9 @@ set_defaults() {
   LMKD_USE_PSI=true
   LMKD_PSI_PARTIAL_MS=70
   LMKD_PSI_COMPLETE_MS=500
-  LMKD_THRASHING_LIMIT=50
+  LMKD_THRASHING_LIMIT=35
   LMKD_THRASHING_DECAY=10
-  LMKD_SWAP_FREE_LOW_PCT=15
+  LMKD_SWAP_FREE_LOW_PCT=20
   LMKD_SWAP_UTIL_MAX=90
   LMKD_KILL_HEAVIEST=true
   LMKD_KILL_TIMEOUT_MS=150
@@ -905,7 +905,7 @@ cmd_save_config() {
         ;;
     esac
   done
-  CONFIG_SCHEMA_VERSION=6
+  CONFIG_SCHEMA_VERSION=7
   write_config_file
   sync_system_prop
   apply_live_props
@@ -915,7 +915,7 @@ cmd_save_config() {
 migrate_config_if_needed() {
   [ -f "$CONFIG_ENV" ] || return 0
   is_uint "$CONFIG_SCHEMA_VERSION" || CONFIG_SCHEMA_VERSION=1
-  [ "$CONFIG_SCHEMA_VERSION" -lt 6 ] || return 0
+  [ "$CONFIG_SCHEMA_VERSION" -lt 7 ] || return 0
 
   _old_ver="$CONFIG_SCHEMA_VERSION"
   if [ "$_old_ver" -lt 2 ]; then
@@ -952,11 +952,15 @@ migrate_config_if_needed() {
     fi
     [ "$DEEPDOZE_MODE" = "gentle" ] && DEEPDOZE_MODE="balanced"
   fi
+  if [ "$_old_ver" -lt 7 ]; then
+    [ "$LMKD_THRASHING_LIMIT" = "50" ] && LMKD_THRASHING_LIMIT=35
+    [ "$LMKD_SWAP_FREE_LOW_PCT" = "15" ] && LMKD_SWAP_FREE_LOW_PCT=20
+  fi
 
-  CONFIG_SCHEMA_VERSION=6
+  CONFIG_SCHEMA_VERSION=7
   write_config_file
   sync_system_prop
-  log_msg "Migrated config.env schema v${_old_ver} -> v6 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, vm=${VM_SWAPPINESS}/${VM_WATERMARK_SCALE_FACTOR}/vfs=${VM_VFS_CACHE_PRESSURE}, ra=${IO_READ_AHEAD_KB}KB, thermal=${THERMAL_PROFILE}, doze=${DEEPDOZE_MODE}/${DEEPDOZE_GRACE_SEC}s)."
+  log_msg "Migrated config.env schema v${_old_ver} -> v7 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, vm=${VM_SWAPPINESS}/${VM_WATERMARK_SCALE_FACTOR}/vfs=${VM_VFS_CACHE_PRESSURE}, ra=${IO_READ_AHEAD_KB}KB, lmkd=${LMKD_THRASHING_LIMIT}/${LMKD_SWAP_FREE_LOW_PCT}%, thermal=${THERMAL_PROFILE}, doze=${DEEPDOZE_MODE}/${DEEPDOZE_GRACE_SEC}s)."
 }
 
 cmd_migrate_config() {
