@@ -1,6 +1,6 @@
 id=caventus_oriole_ram
 name=Caventus — Pixel 6 (oriole) RAM Optimizer
-version=v1.5.2-ci
-versionCode=152
+version=v1.0.0
+versionCode=160
 author=aryarifki
-description=[CI] Pixel 6 (oriole/gs101) optimizer with VIRTUAL-SKIN dynamic thermal controller, balanced notification-safe DeepDoze, 42-col realtime forensic logger, wakeup forensics, 6 GB lz77eh mmd zRAM + huge_idle writeback, VM wm=50/swap=60, and balanced PSI LMKD.
+description=Pixel 6 (oriole/gs101) optimizer with debounced VIRTUAL-SKIN dynamic thermal controller, balanced notification-safe DeepDoze, 42-col realtime forensic logger, wakeup forensics, 6 GB lz77eh mmd zRAM + huge_idle writeback, VM wm=50/swap=60, and balanced PSI LMKD.

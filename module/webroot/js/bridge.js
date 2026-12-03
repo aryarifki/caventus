@@ -101,7 +101,7 @@ let mockState = {
     running: true,
     pid: 24210,
     thermal_profile: 'balanced',
-    doze_mode: 'gentle',
+    doze_mode: 'balanced',
     screen: 'on',
     thermal_zone: 'Z0',
     doze_state: 'ACTIVE',

@@ -84,8 +84,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v1.5.2-ci"
-    assert props["versionCode"] == "152"
+    assert props["version"] == "v1.0.0"
+    assert props["versionCode"] == "160"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
 
@@ -430,6 +430,28 @@ if [ -r /proc/sys/vm/swappiness ]; then
   [ -n "$_rfl_val" ]
   [ "$_rfl_val" = "$(cat /proc/sys/vm/swappiness)" ]
 fi
+
+# 7c. Regression check: is_charging USB 80% bypass mock & read_top_wakeup_source duration-first scoring
+CAVENTUS_SOURCE_ONLY=1 CAVENTUS_GUARD_MOCK_USB_ONLINE=1 sh -c '. "{guard}" && is_charging'
+cat <<'EOF' > "{sb}/mock_wakeup_sources"
+name		active_count	event_count	wakeup_count	expire_count	active_since	total_time	max_time	last_change	prevent_suspend_time
+epollm33:system_server		0	2688701	6182	0	0	9000	3	0	0
+fts_tp		0	836516	1891	0	0	19182000	84957	0	0
+s5100_wake_lock		0	3166	407	0	0	12792000	1027658	0	0
+EOF
+_top_wk_test=$(CAVENTUS_SOURCE_ONLY=1 CAVENTUS_WAKEUP_SOURCES_FILE="{sb}/mock_wakeup_sources" sh -c '. "{guard}" && read_top_wakeup_source')
+[ "$_top_wk_test" = "s5100_wake_lock(213m/wk407)" ]
+
+# 7d. Regression check: big_c spike debounce keeps cool vskin=36.0 in Z0 on initial big=88.0 spike
+CAVENTUS_GUARD_MOCK_SCREEN=on CAVENTUS_GUARD_MOCK_VSKIN=36.0 CAVENTUS_GUARD_MOCK_BIG=88.0 CAVENTUS_GUARD_MOCK_BATT=34.0 CAVENTUS_GUARD_BIG_DEBOUNCE=5 sh "{ctl}" guard-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
+_gdw=0
+while ! sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|balanced\\|on\\|Z0\\|' && [ "$_gdw" -lt 10 ]; do
+  sleep 0.5
+  _gdw=$((_gdw + 1))
+done
+sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|balanced\\|on\\|Z0\\|'
+sh "{ctl}" guard-stop | grep -q '^STOPPED$'
+[ ! -f "{sb}/guard.pid" ]
 
 # 8. Sandbox Realtime Logger Daemon lifecycle, 42-col migration, dmesg reboot reset & multi-hour export tests
 mkdir -p "{sb}/realtime"

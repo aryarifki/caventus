@@ -362,7 +362,7 @@ dump_top_wakeup_sources() {
         nm = $1; gsub(/^[ \t]+|[ \t]+$/, "", nm);
         ev = $3 + 0; wk = $4 + 0; tot = $7 + 0; mx = $8 + 0;
         if (nm == "" || (tot == 0 && wk == 0)) next;
-        score = wk * 10000000 + tot;
+        score = tot + wk * 1000;
         printf "%015.0f\t%s\twk=%d\ttot_ms=%d\tmax_ms=%d\tev=%d\n", score, nm, wk, tot, mx, ev;
       }
     ' 2>/dev/null | sort -rn | head -n 10 | cut -f2- || true)
@@ -379,7 +379,7 @@ dump_top_wakeup_sources() {
       printf '%s\t%s\t%s\t%s\t%s\n' "$_wn" "$_ww" "$_wt" "$_wm" "$_we"
     done 2>/dev/null | awk -F'\t' '
       NF >= 5 {
-        score = ($2 + 0) * 10000000 + ($3 + 0);
+        score = ($3 + 0) + ($2 + 0) * 1000;
         printf "%015.0f\t%s\twk=%d\ttot_ms=%d\tmax_ms=%d\tev=%d\n", score, $1, $2 + 0, $3 + 0, $4 + 0, $5 + 0;
       }
     ' 2>/dev/null | sort -rn | head -n 10 | cut -f2- || true)
@@ -1449,8 +1449,15 @@ cmd_daemon_loop() {
     if [ "$_flags" != "OK" ]; then
       if [ "$_in_deep" -eq 1 ]; then
         case ",$_flags," in
-          *,OOM,*|*,LOWMEM,*|*,SWAPFULL,*|*,PSI_MEM,*)
+          *,OOM,*|*,LOWMEM,*|*,PSI_MEM,*)
             if [ $((_now_epoch - _last_anom_epoch)) -ge 300 ]; then
+              _anom_count=$((_anom_count + 1))
+              _last_anom_epoch=$_now_epoch
+              rt_write_anomaly_snapshot "$_flags"
+            fi
+            ;;
+          *,SWAPFULL,*)
+            if [ $((_now_epoch - _last_anom_epoch)) -ge 900 ]; then
               _anom_count=$((_anom_count + 1))
               _last_anom_epoch=$_now_epoch
               rt_write_anomaly_snapshot "$_flags"

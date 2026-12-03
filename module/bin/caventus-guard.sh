@@ -257,12 +257,20 @@ is_charging() {
     [ "$CAVENTUS_GUARD_MOCK_SCREEN" = "chg" ]
     return $?
   fi
+  if [ "${CAVENTUS_GUARD_MOCK_USB_ONLINE:-0}" = "1" ]; then
+    return 0
+  fi
   if [ -r "$BATT_STAT" ]; then
     _st=$(read_first_line "$BATT_STAT")
     case "$_st" in
       Charging|Full) return 0 ;;
     esac
   fi
+  for _psy in /sys/class/power_supply/usb/online /sys/class/power_supply/wireless/online /sys/class/power_supply/tcpm-source-psy-i2c-max77759tcpc/online; do
+    if [ -r "$_psy" ] && [ "$(read_first_line "$_psy")" = "1" ]; then
+      return 0
+    fi
+  done
   return 1
 }
 
@@ -402,6 +410,15 @@ build_effective_whitelist() {
   fi
 }
 
+zone_rank() {
+  case "${1:-Z0}" in
+    Z1) printf '1' ;;
+    Z2) printf '2' ;;
+    Z3) printf '3' ;;
+    *)  printf '0' ;;
+  esac
+}
+
 # Pure deterministic thermal zone evaluator with hysteresis (-1.5C Z1/Z2, -2.0C Z3)
 decide_thermal_zone() {
   _prof="${1:-balanced}"
@@ -517,14 +534,15 @@ read_suspend_count() {
 
 read_top_wakeup_source() {
   _tws=""
-  if [ -r /sys/kernel/debug/wakeup_sources ]; then
-    _tws=$(tr -s '\t' '\t' < /sys/kernel/debug/wakeup_sources 2>/dev/null | awk -F'\t' '
+  _ws_file="${CAVENTUS_WAKEUP_SOURCES_FILE:-/sys/kernel/debug/wakeup_sources}"
+  if [ -r "$_ws_file" ]; then
+    _tws=$(tr -s '\t' '\t' < "$_ws_file" 2>/dev/null | awk -F'\t' '
       NR == 1 { next }
       NF >= 7 {
         nm = $1; gsub(/^[ \t]+|[ \t]+$/, "", nm);
         wk = $4 + 0; tot = $7 + 0;
-        if (nm == "" || nm == "deleted") next;
-        score = wk * 10000000 + tot;
+        if (nm == "" || nm == "deleted" || nm == "epollm33:system_server" || nm == "fts_tp") next;
+        score = tot + wk * 1000;
         if (score > best_score) {
           best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
         }
@@ -537,7 +555,7 @@ read_top_wakeup_source() {
       }
     ' 2>/dev/null || true)
   fi
-  if [ -z "$_tws" ] && [ -d /sys/class/wakeup ]; then
+  if [ -z "$_tws" ] && [ -z "${CAVENTUS_WAKEUP_SOURCES_FILE:-}" ] && [ -d /sys/class/wakeup ]; then
     _tws=$(for _wd in /sys/class/wakeup/wakeup*; do
       [ -r "$_wd/name" ] || continue
       _wn=$(read_first_line "$_wd/name")
@@ -547,8 +565,8 @@ read_top_wakeup_source() {
     done 2>/dev/null | awk -F'\t' '
       NF >= 3 {
         nm = $1; wk = $2 + 0; tot = $3 + 0;
-        if (nm == "" || nm == "deleted") next;
-        score = wk * 10000000 + tot;
+        if (nm == "" || nm == "deleted" || nm == "epollm33:system_server" || nm == "fts_tp") next;
+        score = tot + wk * 1000;
         if (score > best_score) {
           best_score = score; best_nm = nm; best_wk = wk; best_tot = tot;
         }
@@ -850,6 +868,7 @@ cmd_loop() {
   _last_status_epoch=0
   _last_status_sig=""
   _stby_settled=0
+  _big_hot_streak=0
   _last_evt="guard_started"
   _started_ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
 
@@ -997,6 +1016,7 @@ cmd_loop() {
         apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone"
         _doze_state="ACTIVE"
         _screen_off_since=0
+        _big_hot_streak=0
         _last_evt="doze_exit_${_dur}s_r${DOZE_RESTORED_CNT}"
         rt_event "[doze_exit] duration=${_dur}s mode=${DEEPDOZE_MODE} batt_drop=${_drop}% standby_ma_avg=${_stby_avg}mA susp_ok=+${_ds_ok} susp_fail=+${_ds_fl} top_wake=${_top_wk} restored=${DOZE_RESTORED_CNT} zone=${_cur_zone}"
       elif [ "$_doze_state" = "GRACE" ]; then
@@ -1008,9 +1028,24 @@ cmd_loop() {
     # Dynamic GS101 Thermal Controller (runs while not locked in SOFF DeepDoze)
     if [ "$_doze_state" != "DEEP" ]; then
       _next_zone=$(decide_thermal_zone "$THERMAL_PROFILE" "$_cur_zone" "$_vsk" "$_big" "$_batc")
+      _skin_zone=$(decide_thermal_zone "$THERMAL_PROFILE" "$_cur_zone" "$_vsk" "0" "$_batc")
+      _cur_r=$(zone_rank "$_cur_zone")
+      _nxt_r=$(zone_rank "$_next_zone")
+      _skn_r=$(zone_rank "$_skin_zone")
+      _big_deb="${CAVENTUS_GUARD_BIG_DEBOUNCE:-3}"
+      is_uint "$_big_deb" || _big_deb=3
+      if [ "$_nxt_r" -gt "$_cur_r" ] && [ "$_nxt_r" -gt "$_skn_r" ]; then
+        _big_hot_streak=$((_big_hot_streak + 1))
+        if [ "$_big_hot_streak" -lt "$_big_deb" ]; then
+          _next_zone="$_skin_zone"
+        fi
+      else
+        _big_hot_streak=0
+      fi
       if [ "$_next_zone" != "$_cur_zone" ]; then
         _prev_zone="$_cur_zone"
         _cur_zone="$_next_zone"
+        _big_hot_streak=0
         apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone"
         _last_evt="tz_${_prev_zone}_${_cur_zone}_v${_vsk}"
         rt_event "[thermal_zone] ${_prev_zone}->${_cur_zone} profile=${THERMAL_PROFILE} vskin=${_vsk}C quiet=${_qc}C big=${_big}C batt=${_batc}C bg=${CUR_BG_UCLAMP} p6_lim=${CUR_P6_LIM_MHZ}MHz gpu_max=${CUR_GPU_MAX_MHZ}MHz"
