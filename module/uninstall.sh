@@ -5,6 +5,9 @@ MODDIR=${0%/*}
 if [ -f "$MODDIR/bin/caventus-guard.sh" ]; then
   sh "$MODDIR/bin/caventus-guard.sh" restore-and-stop >/dev/null 2>&1 || true
 fi
+if [ -f "$MODDIR/bin/caventus-ghostgms.sh" ]; then
+  sh "$MODDIR/bin/caventus-ghostgms.sh" restore >/dev/null 2>&1 || true
+fi
 
 PID_FILE="/data/adb/caventus/watchdog.pid"
 DIAG_PID_FILE="/data/adb/caventus/diag-daemon.pid"

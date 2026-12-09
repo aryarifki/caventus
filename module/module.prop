@@ -1,6 +1,6 @@
 id=caventus_oriole_ram
 name=Caventus — Pixel 6 (oriole) RAM Optimizer
-version=v1.0.1-ci
-versionCode=161
+version=v2.0.0-rust
+versionCode=200
 author=aryarifki
-description=Pixel 6 (oriole/gs101) optimizer with pure-shell VIRTUAL-SKIN thermal guard, coulomb-accurate DeepDoze + delta wakeup forensics, tmpfs status, 42-col logger (schema v7), 6 GB lz77eh mmd zRAM + huge_idle writeback, VM wm=50/swap=60, and responsive PSI LMKD (35/20%).
+description=Pixel 6 (oriole/gs101) optimizer powered by static Rust native engine (caventus-bin: zero-fork thermal guard + 90C emergency, DeepDoze, 42-col diag daemon, status-json, overlay-free GhostGMS Legacy 1.3 + logger), 6 GB lz77eh mmd zRAM + huge_idle writeback, VM wm=50/swap=60, and PSI LMKD (35/20%).

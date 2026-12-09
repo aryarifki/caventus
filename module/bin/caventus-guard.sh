@@ -240,7 +240,7 @@ read_tz_c_from_path() {
   fi
 }
 
-# Replicates /vendor/etc/thermal_info_config.json VIRTUAL-SKIN formula
+# Replicates /vendor/etc/thermal_info_config.json VIRTUAL-SKIN formula (pure-shell 32-bit safe)
 compute_vskin_c() {
   if [ -n "${CAVENTUS_GUARD_MOCK_VSKIN:-}" ]; then
     printf '%s' "$CAVENTUS_GUARD_MOCK_VSKIN"
@@ -253,33 +253,41 @@ compute_vskin_c() {
   _usb2=$(read_tz_mc_path "$TZ_USB2")
   _disp=$(read_tz_mc_path "$TZ_DISP")
 
-  awk -v qi="$_qi" -v gnss="$_gnss" -v quiet="$_quiet" \
-      -v batt="$_batt" -v usb2="$_usb2" -v disp="$_disp" '
-    BEGIN {
-      has = 0; maxv = -9999999;
-      if (qi > 0 || gnss > 0) {
-        v1 = 0.25 * qi + 0.75 * gnss - 4500.0;
-        if (!has || v1 > maxv) { maxv = v1; has = 1; }
-      }
-      if (qi > 0 || quiet > 0) {
-        v2 = 0.25 * qi + 0.75 * quiet;
-        if (!has || v2 > maxv) { maxv = v2; has = 1; }
-      }
-      if (qi > 0 || batt > 0) {
-        v3 = 0.22 * qi + 0.78 * batt - 500.0;
-        if (!has || v3 > maxv) { maxv = v3; has = 1; }
-      }
-      if (disp > 0 && usb2 > 0) {
-        v4 = 0.16 * usb2 + 0.84 * disp + 1500.0;
-        if (!has || v4 > maxv) { maxv = v4; has = 1; }
-      }
-      if (quiet > 0 && batt > 0) {
-        v5 = 2.15 * quiet - 1.15 * batt - 2000.0;
-        if (!has || v5 > maxv) { maxv = v5; has = 1; }
-      }
-      if (!has) { printf "0.0"; exit; }
-      printf "%.1f", maxv / 1000.0;
-    }'
+  _has=0
+  _maxv=-9999999
+  if [ "$_qi" -gt 0 ] || [ "$_gnss" -gt 0 ]; then
+    _v1=$(( (25 * _qi + 75 * _gnss) / 100 - 4500 ))
+    if [ "$_has" -eq 0 ] || [ "$_v1" -gt "$_maxv" ]; then _maxv=$_v1; _has=1; fi
+  fi
+  if [ "$_qi" -gt 0 ] || [ "$_quiet" -gt 0 ]; then
+    _v2=$(( (25 * _qi + 75 * _quiet) / 100 ))
+    if [ "$_has" -eq 0 ] || [ "$_v2" -gt "$_maxv" ]; then _maxv=$_v2; _has=1; fi
+  fi
+  if [ "$_qi" -gt 0 ] || [ "$_batt" -gt 0 ]; then
+    _v3=$(( (22 * _qi + 78 * _batt) / 100 - 500 ))
+    if [ "$_has" -eq 0 ] || [ "$_v3" -gt "$_maxv" ]; then _maxv=$_v3; _has=1; fi
+  fi
+  if [ "$_disp" -gt 0 ] && [ "$_usb2" -gt 0 ]; then
+    _v4=$(( (16 * _usb2 + 84 * _disp) / 100 + 1500 ))
+    if [ "$_has" -eq 0 ] || [ "$_v4" -gt "$_maxv" ]; then _maxv=$_v4; _has=1; fi
+  fi
+  if [ "$_quiet" -gt 0 ] && [ "$_batt" -gt 0 ]; then
+    _v5=$(( (215 * _quiet - 115 * _batt) / 100 - 2000 ))
+    if [ "$_has" -eq 0 ] || [ "$_v5" -gt "$_maxv" ]; then _maxv=$_v5; _has=1; fi
+  fi
+  if [ "$_has" -eq 0 ]; then
+    printf '0.0'
+    return 0
+  fi
+  _sign=""
+  if [ "$_maxv" -lt 0 ]; then
+    _sign="-"
+    _abs=$(( -_maxv ))
+  else
+    _abs="$_maxv"
+  fi
+  _r=$(( (_abs + 50) / 100 ))
+  printf '%s%d.%d' "$_sign" "$(( _r / 10 ))" "$(( _r % 10 ))"
 }
 
 read_batt_ma() {
@@ -536,7 +544,7 @@ decide_thermal_zone() {
     printf 'Z3'; return 0
   fi
   if [ "$_cz" -ge 3 ]; then
-    if [ "$_vsk" -ge $(( _e3v - 20 )) ] || [ "$_big" -ge $(( _e3b - 20 )) ] || [ "$_bat" -ge $(( _e3t - 20 )) ]; then
+    if [ "$_vsk" -ge $(( _e3v - 20 )) ] || [ "$_big" -ge $(( _e3b - 80 )) ] || [ "$_bat" -ge $(( _e3t - 20 )) ]; then
       printf 'Z3'; return 0
     fi
   fi
@@ -544,7 +552,7 @@ decide_thermal_zone() {
     printf 'Z2'; return 0
   fi
   if [ "$_cz" -ge 2 ]; then
-    if [ "$_vsk" -ge $(( _e2v - 15 )) ] || [ "$_big" -ge $(( _e2b - 15 )) ] || [ "$_bat" -ge $(( _e2t - 15 )) ]; then
+    if [ "$_vsk" -ge $(( _e2v - 15 )) ] || [ "$_big" -ge $(( _e2b - 60 )) ] || [ "$_bat" -ge $(( _e2t - 15 )) ]; then
       printf 'Z2'; return 0
     fi
   fi
@@ -552,7 +560,7 @@ decide_thermal_zone() {
     printf 'Z1'; return 0
   fi
   if [ "$_cz" -ge 1 ]; then
-    if [ "$_vsk" -ge $(( _e1v - 15 )) ] || [ "$_big" -ge $(( _e1b - 15 )) ] || [ "$_bat" -ge $(( _e1t - 15 )) ]; then
+    if [ "$_vsk" -ge $(( _e1v - 15 )) ] || [ "$_big" -ge $(( _e1b - 60 )) ] || [ "$_bat" -ge $(( _e1t - 15 )) ]; then
       printf 'Z1'; return 0
     fi
   fi
@@ -862,12 +870,12 @@ doze_exit() {
           _restore_b=$(awk -v p="$_pkg" '$1==p{print $2; exit}' "$_bkkeep" 2>/dev/null || echo "")
         fi
         [ -n "$_restore_b" ] || _restore_b="working_set"
-        am set-standby-bucket "$_pkg" "$_restore_b" >/dev/null 2>&1 || true
+        am set-standby-bucket "$_pkg" "$_restore_b" </dev/null >/dev/null 2>&1 || true
         case "$_dmode" in
           balanced|aggressive)
             if command -v cmd >/dev/null 2>&1; then
               if ! grep -qxF "$_pkg" "$_keep" 2>/dev/null; then
-                cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
+                cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND allow </dev/null >/dev/null 2>&1 || true
               fi
             fi
             ;;
@@ -875,10 +883,10 @@ doze_exit() {
         if [ "$_dmode" = "aggressive" ]; then
           if command -v cmd >/dev/null 2>&1; then
             if ! grep -qxF "$_pkg" "$_wlkeep" 2>/dev/null; then
-              cmd appops set "$_pkg" WAKE_LOCK allow >/dev/null 2>&1 || true
+              cmd appops set "$_pkg" WAKE_LOCK allow </dev/null >/dev/null 2>&1 || true
             fi
           fi
-          am set-inactive "$_pkg" false >/dev/null 2>&1 || true
+          am set-inactive "$_pkg" false </dev/null >/dev/null 2>&1 || true
         fi
         _restored=$((_restored + 1))
       done < "$_touched"
@@ -1028,6 +1036,7 @@ cmd_loop() {
   _last_status_sig=""
   _stby_settled=0
   _big_hot_streak=0
+  _cool_streak=0
   _last_evt="guard_started"
   _started_ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
 
@@ -1096,6 +1105,7 @@ cmd_loop() {
     _doze_state="ACTIVE"
     _screen_off_since=0
     _big_hot_streak=0
+    _cool_streak=0
     _last_evt="doze_exit_${_dur}s_r${DOZE_RESTORED_CNT}"
     _r_sfx=""
     [ -n "$_fdc_reason" ] && _r_sfx=" reason=$_fdc_reason"
@@ -1103,8 +1113,9 @@ cmd_loop() {
   }
 
   while true; do
-    _now_epoch=$(date +%s 2>/dev/null || echo 0)
-    _now_ts=$(date '+%H:%M:%S' 2>/dev/null || echo "00:00:00")
+    set -- $(date '+%s %H:%M:%S' 2>/dev/null || echo "0 00:00:00")
+    _now_epoch=${1:-0}
+    _now_ts=${2:-00:00:00}
 
     if [ "$_doze_state" != "DEEP" ] && [ $((_now_epoch - _last_cfg_epoch)) -ge 15 ]; then
       _last_cfg_epoch=$_now_epoch
@@ -1220,18 +1231,42 @@ cmd_loop() {
       _skn_r=$(zone_rank "$_skin_zone")
       _big_deb="${CAVENTUS_GUARD_BIG_DEBOUNCE:-3}"
       is_uint "$_big_deb" || _big_deb=3
+      _cool_deb="${CAVENTUS_GUARD_COOL_DEBOUNCE:-3}"
+      is_uint "$_cool_deb" || _cool_deb=3
+      _big_deci=$(to_deci "$_big")
+      _emerg_big="${CAVENTUS_GUARD_EMERG_BIG_DECI:-900}"
+      is_uint "$_emerg_big" || _emerg_big=900
+
       if [ "$_nxt_r" -gt "$_cur_r" ] && [ "$_nxt_r" -gt "$_skn_r" ]; then
-        _big_hot_streak=$((_big_hot_streak + 1))
-        if [ "$_big_hot_streak" -lt "$_big_deb" ]; then
-          _next_zone="$_skin_zone"
+        _cool_streak=0
+        if [ "$_big_deci" -ge "$_emerg_big" ]; then
+          _big_hot_streak=0
+        else
+          _big_hot_streak=$((_big_hot_streak + 1))
+          if [ "$_big_hot_streak" -lt "$_big_deb" ]; then
+            if [ "$_skn_r" -gt "$_cur_r" ]; then
+              _next_zone="$_skin_zone"
+            else
+              _next_zone="$_cur_zone"
+            fi
+          fi
+        fi
+      elif [ "$_nxt_r" -lt "$_cur_r" ] && [ "$_cur_zone" != "OFF" ] && [ "$_next_zone" != "OFF" ]; then
+        _big_hot_streak=0
+        _cool_streak=$((_cool_streak + 1))
+        if [ "$_cool_streak" -lt "$_cool_deb" ]; then
+          _next_zone="$_cur_zone"
         fi
       else
         _big_hot_streak=0
+        _cool_streak=0
       fi
+
       if [ "$_next_zone" != "$_cur_zone" ]; then
         _prev_zone="$_cur_zone"
         _cur_zone="$_next_zone"
         _big_hot_streak=0
+        _cool_streak=0
         apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone"
         _last_evt="tz_${_prev_zone}_${_cur_zone}_v${_vsk}"
         rt_event "[thermal_zone] ${_prev_zone}->${_cur_zone} profile=${THERMAL_PROFILE} vskin=${_vsk}C quiet=${_qc}C big=${_big}C batt=${_batc}C bg=${CUR_BG_UCLAMP} p6_lim=${CUR_P6_LIM_MHZ}MHz gpu_max=${CUR_GPU_MAX_MHZ}MHz"
@@ -1364,6 +1399,11 @@ cmd_status() {
 
 if [ "${CAVENTUS_SOURCE_ONLY:-0}" = "1" ]; then
   return 0 2>/dev/null || exit 0
+fi
+
+_RUST_BIN="$MODDIR/bin/caventus-bin"
+if [ "${CAVENTUS_NO_RUST:-0}" != "1" ] && [ -x "$_RUST_BIN" ]; then
+  exec "$_RUST_BIN" guard "$@"
 fi
 
 cmd="${1:-status}"

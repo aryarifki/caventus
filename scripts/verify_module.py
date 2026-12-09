@@ -40,9 +40,24 @@ REQUIRED_SYSTEM_PROPS = {
 
 def check_lf_line_endings() -> None:
     for p in sorted(MODULE_DIR.rglob("*")):
-        if p.is_file() and b"\r" in p.read_bytes():
-            raise AssertionError(f"CRLF detected in {p.relative_to(ROOT)}")
+        if p.is_file():
+            raw = p.read_bytes()
+            if raw.startswith(b"\x7fELF"):
+                continue
+            if b"\r" in raw:
+                raise AssertionError(f"CRLF detected in {p.relative_to(ROOT)}")
     print("PASS: line endings (all LF)")
+
+
+def check_rust_binary() -> None:
+    bin_path = MODULE_DIR / "bin" / "caventus-bin"
+    assert bin_path.is_file(), f"Missing {bin_path}"
+    raw = bin_path.read_bytes()
+    assert raw.startswith(b"\x7fELF"), "caventus-bin is not an ELF binary"
+    res = subprocess.run([str(bin_path), "version"], capture_output=True, text=True)
+    assert res.returncode == 0, f"caventus-bin version failed: {res.stderr}"
+    assert "caventus-bin 2.0.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
+    print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, {res.stdout.strip()})")
 
 
 def check_shell_syntax() -> None:
@@ -84,8 +99,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v1.0.1-ci"
-    assert props["versionCode"] == "161"
+    assert props["version"] == "v2.0.0-rust"
+    assert props["versionCode"] == "200"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
 
@@ -213,6 +228,10 @@ export CAVENTUS_EXPORT_DIR="{sb}/export"
 export CAVENTUS_PROJECT_EXPORT_DIR="{sb}/proj_export"
 export CAVENTUS_NO_WATCHDOG=1
 export CAVENTUS_NO_DAEMON=1
+export CAVENTUS_GHOSTGMS_LOG="{sb}/ghostgms.log"
+export CAVENTUS_GHOSTGMS_STATE="{sb}/ghostgms.state"
+export CAVENTUS_GHOSTGMS_DISABLED_LIST="{sb}/ghostgms.disabled"
+export CAVENTUS_GHOSTGMS_DRY_RUN=1
 mkdir -p "{sb}/proj_export"
 
 sh "{ctl}" init-defaults >/dev/null
@@ -421,6 +440,11 @@ if sh "{ctl}" diag-read /etc/passwd >/dev/null 2>&1; then exit 1; fi
 [ "$(sh "{guard}" eval-zone balanced Z2 43.2 55 34)" = "Z3" ]
 [ "$(sh "{guard}" eval-zone balanced Z3 40.9 55 34)" = "Z2" ]
 [ "$(sh "{guard}" eval-zone off Z0 44.0 90 45)" = "OFF" ]
+# 7a2. Regression check: BIG die hysteresis (-8C Z3 / -6C Z2) prevents Z3<->Z0 flapping
+[ "$(sh "{guard}" eval-zone balanced Z3 30.0 81.0 30.0)" = "Z3" ]
+[ "$(sh "{guard}" eval-zone balanced Z3 30.0 76.0 30.0)" = "Z2" ]
+[ "$(sh "{guard}" eval-zone balanced Z2 30.0 73.0 30.0)" = "Z2" ]
+[ "$(sh "{guard}" eval-zone balanced Z2 30.0 71.0 30.0)" = "Z1" ]
 
 sh "{ctl}" doze-whitelist-list | grep -q '^com\\.whatsapp$'
 sh "{ctl}" doze-whitelist-add com.example.test | grep -q '^ADDED com\\.example\\.test$'
@@ -481,6 +505,40 @@ sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|balanced\\|on
 sh "{ctl}" guard-stop | grep -q '^STOPPED$'
 [ ! -f "{sb}/guard.pid" ]
 
+# 7e. Regression check: emergency BIG>=90C bypasses debounce and never downgrades
+CAVENTUS_GUARD_MOCK_SCREEN=on CAVENTUS_GUARD_MOCK_VSKIN=27.0 CAVENTUS_GUARD_MOCK_BIG=94.0 CAVENTUS_GUARD_MOCK_BATT=22.0 CAVENTUS_GUARD_BIG_DEBOUNCE=5 sh "{ctl}" guard-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
+_gew=0
+while ! sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|balanced\\|on\\|Z3\\|' && [ "$_gew" -lt 10 ]; do
+  sleep 0.5
+  _gew=$((_gew + 1))
+done
+sh "{ctl}" guard-status | grep -qE '^running\\|[0-9]+\\|balanced\\|balanced\\|on\\|Z3\\|'
+sh "{ctl}" guard-stop | grep -q '^STOPPED$'
+[ ! -f "{sb}/guard.pid" ]
+
+# 7f. Regression check: pure-shell compute_vskin_c returns 0.0 when no sensor paths exist
+_vsk_zero=$(CAVENTUS_SOURCE_ONLY=1 sh -c '. "{guard}" && TZ_QI=/nonexistent TZ_GNSS=/nonexistent TZ_QUIET=/nonexistent TZ_BATT=/nonexistent TZ_USB2=/nonexistent TZ_DISP=/nonexistent compute_vskin_c')
+[ "$_vsk_zero" = "0.0" ]
+
+# 7g. Regression check: GhostGMS Legacy (overlay-free) + dedicated log capture
+if sh "{ctl}" ghostgms-apply --invalid 2>/dev/null; then exit 1; fi
+sh "{ctl}" ghostgms-apply safe | grep -q '^APPLIED mode=safe '
+test -s "{sb}/ghostgms.log"
+test -s "{sb}/ghostgms.state"
+test -s "{sb}/ghostgms.disabled"
+grep -q '^\\[ghostgms\\] APPLIED mode=safe' "{sb}/realtime/events.log" || grep -q '\\[ghostgms\\] APPLIED mode=safe' "{sb}/realtime/events.log"
+_gg_stat=$(sh "{ctl}" ghostgms-status)
+echo "$_gg_stat" | grep -qE '^safe\\|[0-9]+\\|0\\|[0-9]+\\|'
+sh "{ctl}" ghostgms-logs | grep -q 'APPLIED mode=safe'
+if sh "{ctl}" ghostgms-apply aggressive >/dev/null 2>&1 && grep -q 'GmsIntentOperationService' "{sb}/ghostgms.disabled"; then exit 1; fi
+sh "{ctl}" ghostgms-apply safe >/dev/null
+sh "{ctl}" status-json > "{sb}/status_gg.json"
+sh "{ctl}" diag-capture --duration=0 --export=0 --tag=gg > "{sb}/diag_gg.txt"
+_gg_diag_file=$(grep '^SAVED_INTERNAL=' "{sb}/diag_gg.txt" | cut -d= -f2-)
+grep -q '^\\[ghostgms.state\\]$' "$_gg_diag_file"
+grep -q '^\\[ghostgms.log (last 60 lines)\\]$' "$_gg_diag_file"
+grep -q 'APPLIED mode=safe' "$_gg_diag_file"
+
 # 8. Sandbox Realtime Logger Daemon lifecycle, 42-col migration, dmesg reboot reset & multi-hour export tests
 mkdir -p "{sb}/realtime"
 printf 'ts\\told_col\\n' > "{sb}/realtime/metrics.tsv"
@@ -512,6 +570,10 @@ for key in VSKIN_C= THERMAL_ZONES: SCREEN_DOZE: BATTERY_MA: suspend_stats:; do
   grep -q "$key" "{sb}/export/latest-caventus-realtime.log"
 done
 grep -q '^\\[top wakeup sources\\]$' "{sb}/export/latest-caventus-realtime.log"
+grep -q '^\\[ghostgms.state\\]$' "{sb}/export/latest-caventus-realtime.log"
+grep -q '^\\[ghostgms.log (last 100 lines)\\]$' "{sb}/export/latest-caventus-realtime.log"
+sh "{ctl}" ghostgms-restore | grep -q '^RESTORED '
+sh "{ctl}" ghostgms-status | grep -q '^off|0|'
 sh "{ctl}" diag-list | grep -q 'caventus-realtime-.*\\.log'
 sh "{ctl}" diag-read --tail=20 | grep -q 'REALTIME TIME-SERIES TELEMETRY'
 sh "{ctl}" diag-daemon-stop | grep -q '^STOPPED$'
@@ -528,8 +590,13 @@ if echo "$_avc_res" | grep -q 'avc:  granted'; then exit 1; fi
             raise AssertionError(f"Shell unit tests failed:\nSTDOUT:{res.stdout}\nSTDERR:{res.stderr}")
 
         status_data = json.loads((sb / "status.json").read_text(encoding="utf-8"))
-        for key in ("device", "ram", "zram", "vm", "thp", "sched", "cpufreq", "io", "gpu", "sf", "lmkd", "art", "watchdog_running", "diag_daemon", "guard", "config"):
+        for key in ("device", "ram", "zram", "vm", "thp", "sched", "cpufreq", "io", "gpu", "sf", "lmkd", "art", "watchdog_running", "diag_daemon", "guard", "ghostgms", "config"):
             assert key in status_data, f"Missing key {key} in status-json"
+        assert status_data["config"]["GHOSTGMS_MODE"] == "safe"
+        gg_data = json.loads((sb / "status_gg.json").read_text(encoding="utf-8"))
+        assert gg_data["ghostgms"]["mode"] == "safe"
+        assert gg_data["ghostgms"]["disabled_cnt"] >= 35
+        assert gg_data["ghostgms"]["failed_cnt"] == 0
         assert status_data["config"]["DIAG_DAEMON_ENABLED"] == 1
         assert status_data["config"]["DIAG_DAEMON_INTERVAL_SEC"] == 10
         assert status_data["config"]["DIAG_DAEMON_MAX_MB"] == 15
@@ -579,7 +646,7 @@ def check_zip_artifact(version: str) -> None:
         assert not any(n.startswith("system/") or n.startswith("vendor/") for n in names), "Module must remain overlay-free"
         for info in zf.infolist():
             mode = (info.external_attr >> 16) & 0o777
-            if info.filename.endswith(".sh") or info.filename.endswith("update-binary"):
+            if info.filename.endswith(".sh") or info.filename == "bin/caventus-bin" or info.filename.endswith("update-binary"):
                 assert mode == 0o755, f"Expected 0755 for {info.filename}, got {oct(mode)}"
 
     expected_hash = sha_path.read_text(encoding="utf-8").split()[0]
@@ -592,6 +659,7 @@ def main() -> int:
     check_lf_line_endings()
     check_shell_syntax()
     check_js_syntax()
+    check_rust_binary()
     version = check_module_prop()
     check_system_prop()
     check_shell_unit_tests()

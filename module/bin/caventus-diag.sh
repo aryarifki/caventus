@@ -17,6 +17,8 @@ RT_DIR="${CAVENTUS_RT_DIR:-/data/adb/caventus/realtime}"
 RT_PID_FILE="${CAVENTUS_RT_PID_FILE:-/data/adb/caventus/diag-daemon.pid}"
 GUARD_STATUS_FILE="${CAVENTUS_GUARD_STATUS_FILE:-/data/adb/caventus/guard.status}"
 WHITELIST_FILE="${CAVENTUS_WHITELIST_FILE:-/data/adb/caventus/doze-whitelist.txt}"
+GHOSTGMS_LOG="${CAVENTUS_GHOSTGMS_LOG:-/data/adb/caventus/ghostgms.log}"
+GHOSTGMS_STATE="${CAVENTUS_GHOSTGMS_STATE:-/data/adb/caventus/ghostgms.state}"
 EXPORT_DIR="${CAVENTUS_EXPORT_DIR:-/sdcard/Download/Caventus-Logs}"
 PROJECT_EXPORT_DIR="${CAVENTUS_PROJECT_EXPORT_DIR:-/sdcard/Project}"
 BOOT_LOG="$DIAG_DIR/last-boot.log"
@@ -58,12 +60,35 @@ pct_of() {
   awk -v a="$1" -v b="$2" 'BEGIN { if (b+0 > 0) printf "%.0f\n", int((a * 100) / b); else print 0 }'
 }
 
-read_first_line() {
-  if [ -r "$1" ]; then
-    cat "$1" 2>/dev/null | head -n 1 | tr -d '\r'
-  else
-    echo "N/A"
+is_int() {
+  case "$1" in
+    ''|-) return 1 ;;
+    -*)
+      case "${1#-}" in
+        ''|*[!0-9]*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+    *[!0-9]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+read_line_fast() {
+  [ -r "$1" ] || { printf 'N/A'; return 1; }
+  IFS= read -r _rlf < "$1" 2>/dev/null || _rlf=""
+  _cr=$(printf '\r')
+  _rlf=${_rlf%"$_cr"}
+  if [ -n "$_rlf" ]; then
+    printf '%s' "$_rlf"
+    return 0
   fi
+  printf 'N/A'
+  return 1
+}
+
+read_first_line() {
+  read_line_fast "$1" || true
 }
 
 read_meminfo_kb() {
@@ -77,124 +102,281 @@ read_vmstat_val() {
 }
 
 read_uptime_s() {
-  awk '{printf "%.0f", $1}' /proc/uptime 2>/dev/null || echo 0
+  if [ -r /proc/uptime ]; then
+    IFS=' ' read -r _up _idle < /proc/uptime 2>/dev/null || _up="0"
+    _up=${_up%%.*}
+    is_uint "$_up" && { printf '%s' "$_up"; return 0; }
+  fi
+  printf '0'
 }
 
 extract_psi_avg10() {
   _pfile="$1"
   if [ -r "$_pfile" ]; then
-    awk '/^some / {for (i=1;i<=NF;i++) if ($i ~ /^avg10=/) {sub("avg10=","",$i); print $i; exit}}' "$_pfile" 2>/dev/null || echo "0.00"
+    while IFS=' ' read -r _k _a _b _c _d; do
+      if [ "$_k" = "some" ]; then
+        case "$_a" in
+          avg10=*) printf '%s' "${_a#avg10=}"; return 0 ;;
+        esac
+      fi
+    done < "$_pfile" 2>/dev/null
+    printf '0.00'
   else
-    echo "N/A"
+    printf 'N/A'
+  fi
+}
+
+extract_psi_full_avg10() {
+  _pfile="$1"
+  if [ -r "$_pfile" ]; then
+    while IFS=' ' read -r _k _a _b _c _d; do
+      if [ "$_k" = "full" ]; then
+        case "$_a" in
+          avg10=*) printf '%s' "${_a#avg10=}"; return 0 ;;
+        esac
+      fi
+    done < "$_pfile" 2>/dev/null
+  fi
+  printf '0.00'
+}
+
+_RT_PATHS_INIT=0
+RT_TZ_BIG=""; RT_TZ_MID=""; RT_TZ_LITTLE=""; RT_TZ_G3D=""
+RT_TZ_BATT=""; RT_TZ_QUIET=""; RT_TZ_QI=""; RT_TZ_GNSS=""
+RT_TZ_USB2=""; RT_TZ_DISP=""
+RT_CD_CPU0=""; RT_CD_CPU1=""; RT_CD_CPU2=""; RT_CD_GPU0=""
+
+rt_init_sensor_paths() {
+  _RT_PATHS_INIT=1
+  RT_TZ_BIG=""; RT_TZ_MID=""; RT_TZ_LITTLE=""; RT_TZ_G3D=""
+  RT_TZ_BATT=""; RT_TZ_QUIET=""; RT_TZ_QI=""; RT_TZ_GNSS=""
+  RT_TZ_USB2=""; RT_TZ_DISP=""
+  RT_CD_CPU0=""; RT_CD_CPU1=""; RT_CD_CPU2=""; RT_CD_GPU0=""
+
+  for _tz in /sys/class/thermal/thermal_zone*; do
+    [ -r "$_tz/type" ] || continue
+    IFS= read -r _t < "$_tz/type" 2>/dev/null || continue
+    case "$_t" in
+      BIG)             RT_TZ_BIG="$_tz/temp" ;;
+      MID)             RT_TZ_MID="$_tz/temp" ;;
+      LITTLE)          RT_TZ_LITTLE="$_tz/temp" ;;
+      G3D)             RT_TZ_G3D="$_tz/temp" ;;
+      battery)         RT_TZ_BATT="$_tz/temp" ;;
+      quiet_therm)     RT_TZ_QUIET="$_tz/temp" ;;
+      qi_therm)        RT_TZ_QI="$_tz/temp" ;;
+      gnss_tcxo_therm) RT_TZ_GNSS="$_tz/temp" ;;
+      usb_pwr_therm2)  RT_TZ_USB2="$_tz/temp" ;;
+      disp_therm)      RT_TZ_DISP="$_tz/temp" ;;
+    esac
+  done
+
+  for _cd in /sys/class/thermal/cooling_device*; do
+    [ -r "$_cd/type" ] || continue
+    IFS= read -r _t < "$_cd/type" 2>/dev/null || continue
+    case "$_t" in
+      thermal-cpufreq-0) RT_CD_CPU0="$_cd" ;;
+      thermal-cpufreq-1) RT_CD_CPU1="$_cd" ;;
+      thermal-cpufreq-2) RT_CD_CPU2="$_cd" ;;
+      thermal-gpufreq-0) RT_CD_GPU0="$_cd" ;;
+    esac
+  done
+}
+
+_fmt_mc_to_c() {
+  _raw="$1"
+  [ -n "$_raw" ] || { printf 'N/A'; return 0; }
+  is_int "$_raw" || { printf '%s' "$_raw"; return 0; }
+  _sign=""
+  if [ "$_raw" -lt 0 ]; then
+    _sign="-"
+    _raw=$(( -_raw ))
+  fi
+  if [ "$_raw" -ge 1000 ]; then
+    _round=$(( (_raw + 50) / 100 ))
+    printf '%s%d.%d' "$_sign" "$(( _round / 10 ))" "$(( _round % 10 ))"
+  else
+    printf '%s%d.0' "$_sign" "$_raw"
   fi
 }
 
 read_thermal_c() {
   _target="$1"
+  [ "$_RT_PATHS_INIT" = "1" ] || rt_init_sensor_paths
+  _p=""
+  case "$_target" in
+    BIG)             _p="$RT_TZ_BIG" ;;
+    MID)             _p="$RT_TZ_MID" ;;
+    LITTLE)          _p="$RT_TZ_LITTLE" ;;
+    G3D)             _p="$RT_TZ_G3D" ;;
+    battery)         _p="$RT_TZ_BATT" ;;
+    quiet_therm)     _p="$RT_TZ_QUIET" ;;
+    qi_therm)        _p="$RT_TZ_QI" ;;
+    gnss_tcxo_therm) _p="$RT_TZ_GNSS" ;;
+    usb_pwr_therm2)  _p="$RT_TZ_USB2" ;;
+    disp_therm)      _p="$RT_TZ_DISP" ;;
+  esac
+  if [ -n "$_p" ] && [ -r "$_p" ]; then
+    IFS= read -r _raw < "$_p" 2>/dev/null || _raw=""
+    _fmt_mc_to_c "$_raw"
+    return 0
+  fi
   for _tz in /sys/class/thermal/thermal_zone*; do
     [ -r "$_tz/type" ] || continue
-    _t=$(cat "$_tz/type" 2>/dev/null || true)
+    IFS= read -r _t < "$_tz/type" 2>/dev/null || continue
     if [ "$_t" = "$_target" ]; then
-      _raw=$(cat "$_tz/temp" 2>/dev/null || echo "")
-      if [ -n "$_raw" ]; then
-        case "$_raw" in
-          ''|*[!0-9-]*) echo "$_raw"; return 0 ;;
-          *)
-            if [ "$_raw" -ge 1000 ] 2>/dev/null || [ "$_raw" -le -1000 ] 2>/dev/null; then
-              awk -v v="$_raw" 'BEGIN {printf "%.1f", v/1000}'
-            else
-              echo "$_raw"
-            fi
-            return 0
-            ;;
-        esac
-      fi
+      IFS= read -r _raw < "$_tz/temp" 2>/dev/null || _raw=""
+      _fmt_mc_to_c "$_raw"
+      return 0
     fi
   done
-  echo "N/A"
+  printf 'N/A'
 }
 
 read_cool_state() {
   _target="$1"
+  [ "$_RT_PATHS_INIT" = "1" ] || rt_init_sensor_paths
+  _cd=""
+  case "$_target" in
+    thermal-cpufreq-0) _cd="$RT_CD_CPU0" ;;
+    thermal-cpufreq-1) _cd="$RT_CD_CPU1" ;;
+    thermal-cpufreq-2) _cd="$RT_CD_CPU2" ;;
+    thermal-gpufreq-0) _cd="$RT_CD_GPU0" ;;
+  esac
+  if [ -n "$_cd" ] && [ -d "$_cd" ]; then
+    IFS= read -r _cur < "$_cd/cur_state" 2>/dev/null || _cur="?"
+    IFS= read -r _max < "$_cd/max_state" 2>/dev/null || _max="?"
+    printf '%s/%s' "${_cur:-?}" "${_max:-?}"
+    return 0
+  fi
   for _cd in /sys/class/thermal/cooling_device*; do
     [ -r "$_cd/type" ] || continue
-    _t=$(cat "$_cd/type" 2>/dev/null || true)
+    IFS= read -r _t < "$_cd/type" 2>/dev/null || continue
     if [ "$_t" = "$_target" ]; then
-      _cur=$(cat "$_cd/cur_state" 2>/dev/null || echo "?")
-      _max=$(cat "$_cd/max_state" 2>/dev/null || echo "?")
-      echo "${_cur}/${_max}"
+      IFS= read -r _cur < "$_cd/cur_state" 2>/dev/null || _cur="?"
+      IFS= read -r _max < "$_cd/max_state" 2>/dev/null || _max="?"
+      printf '%s/%s' "${_cur:-?}" "${_max:-?}"
       return 0
     fi
   done
-  echo "N/A"
+  printf 'N/A'
 }
 
 read_policy_mhz() {
   _pol="$1"
-  _f=$(cat "/sys/devices/system/cpu/cpufreq/${_pol}/scaling_cur_freq" 2>/dev/null || echo 0)
-  if is_uint "$_f" && [ "$_f" -gt 0 ]; then
-    echo $((_f / 1000))
-  else
-    echo 0
+  _pf="/sys/devices/system/cpu/cpufreq/${_pol}/scaling_cur_freq"
+  if [ -r "$_pf" ]; then
+    IFS= read -r _f < "$_pf" 2>/dev/null || _f=0
+    if is_uint "$_f" && [ "$_f" -gt 0 ]; then
+      printf '%d' "$((_f / 1000))"
+      return 0
+    fi
   fi
+  printf '0'
+}
+
+read_tz_mc_cached() {
+  if [ -n "$1" ] && [ -r "$1" ]; then
+    IFS= read -r _raw < "$1" 2>/dev/null || _raw=0
+    is_int "$_raw" && { printf '%s' "$_raw"; return 0; }
+  fi
+  printf '0'
 }
 
 read_tz_mc() {
   _target="$1"
-  for _tz in /sys/class/thermal/thermal_zone*; do
-    [ -r "$_tz/type" ] || continue
-    _t=$(cat "$_tz/type" 2>/dev/null || true)
-    if [ "$_t" = "$_target" ]; then
-      _raw=$(cat "$_tz/temp" 2>/dev/null || echo "0")
-      awk -v x="${_raw:-0}" 'BEGIN { if (x ~ /^-?[0-9]+$/) print x; else print 0 }'
-      return 0
-    fi
-  done
-  echo 0
+  [ "$_RT_PATHS_INIT" = "1" ] || rt_init_sensor_paths
+  case "$_target" in
+    qi_therm)        read_tz_mc_cached "$RT_TZ_QI"; return 0 ;;
+    gnss_tcxo_therm) read_tz_mc_cached "$RT_TZ_GNSS"; return 0 ;;
+    quiet_therm)     read_tz_mc_cached "$RT_TZ_QUIET"; return 0 ;;
+    battery)         read_tz_mc_cached "$RT_TZ_BATT"; return 0 ;;
+    usb_pwr_therm2)  read_tz_mc_cached "$RT_TZ_USB2"; return 0 ;;
+    disp_therm)      read_tz_mc_cached "$RT_TZ_DISP"; return 0 ;;
+  esac
+  printf '0'
 }
 
 read_vskin_c() {
-  _qi=$(read_tz_mc qi_therm)
-  _gnss=$(read_tz_mc gnss_tcxo_therm)
-  _quiet=$(read_tz_mc quiet_therm)
-  _batt=$(read_tz_mc battery)
-  _usb2=$(read_tz_mc usb_pwr_therm2)
-  _disp=$(read_tz_mc disp_therm)
-  awk -v qi="$_qi" -v gnss="$_gnss" -v quiet="$_quiet" \
-      -v batt="$_batt" -v usb2="$_usb2" -v disp="$_disp" '
-    BEGIN {
-      has = 0; maxv = -9999999;
-      if (qi > 0 || gnss > 0) { v1 = 0.25*qi + 0.75*gnss - 4500.0; if (!has || v1 > maxv) { maxv = v1; has = 1; } }
-      if (qi > 0 || quiet > 0) { v2 = 0.25*qi + 0.75*quiet; if (!has || v2 > maxv) { maxv = v2; has = 1; } }
-      if (qi > 0 || batt > 0) { v3 = 0.22*qi + 0.78*batt - 500.0; if (!has || v3 > maxv) { maxv = v3; has = 1; } }
-      if (disp > 0 && usb2 > 0) { v4 = 0.16*usb2 + 0.84*disp + 1500.0; if (!has || v4 > maxv) { maxv = v4; has = 1; } }
-      if (quiet > 0 && batt > 0) { v5 = 2.15*quiet - 1.15*batt - 2000.0; if (!has || v5 > maxv) { maxv = v5; has = 1; } }
-      if (!has) { printf "0.0"; exit; }
-      printf "%.1f", maxv / 1000.0;
-    }'
+  [ "$_RT_PATHS_INIT" = "1" ] || rt_init_sensor_paths
+  _qi=$(read_tz_mc_cached "$RT_TZ_QI")
+  _gnss=$(read_tz_mc_cached "$RT_TZ_GNSS")
+  _quiet=$(read_tz_mc_cached "$RT_TZ_QUIET")
+  _batt=$(read_tz_mc_cached "$RT_TZ_BATT")
+  _usb2=$(read_tz_mc_cached "$RT_TZ_USB2")
+  _disp=$(read_tz_mc_cached "$RT_TZ_DISP")
+
+  _has=0
+  _maxv=-9999999
+  if [ "$_qi" -gt 0 ] || [ "$_gnss" -gt 0 ]; then
+    _v1=$(( (25 * _qi + 75 * _gnss) / 100 - 4500 ))
+    if [ "$_has" -eq 0 ] || [ "$_v1" -gt "$_maxv" ]; then _maxv=$_v1; _has=1; fi
+  fi
+  if [ "$_qi" -gt 0 ] || [ "$_quiet" -gt 0 ]; then
+    _v2=$(( (25 * _qi + 75 * _quiet) / 100 ))
+    if [ "$_has" -eq 0 ] || [ "$_v2" -gt "$_maxv" ]; then _maxv=$_v2; _has=1; fi
+  fi
+  if [ "$_qi" -gt 0 ] || [ "$_batt" -gt 0 ]; then
+    _v3=$(( (22 * _qi + 78 * _batt) / 100 - 500 ))
+    if [ "$_has" -eq 0 ] || [ "$_v3" -gt "$_maxv" ]; then _maxv=$_v3; _has=1; fi
+  fi
+  if [ "$_disp" -gt 0 ] && [ "$_usb2" -gt 0 ]; then
+    _v4=$(( (16 * _usb2 + 84 * _disp) / 100 + 1500 ))
+    if [ "$_has" -eq 0 ] || [ "$_v4" -gt "$_maxv" ]; then _maxv=$_v4; _has=1; fi
+  fi
+  if [ "$_quiet" -gt 0 ] && [ "$_batt" -gt 0 ]; then
+    _v5=$(( (215 * _quiet - 115 * _batt) / 100 - 2000 ))
+    if [ "$_has" -eq 0 ] || [ "$_v5" -gt "$_maxv" ]; then _maxv=$_v5; _has=1; fi
+  fi
+  if [ "$_has" -eq 0 ]; then
+    printf '0.0'
+    return 0
+  fi
+  _sign=""
+  if [ "$_maxv" -lt 0 ]; then
+    _sign="-"
+    _abs=$(( -_maxv ))
+  else
+    _abs="$_maxv"
+  fi
+  _r=$(( (_abs + 50) / 100 ))
+  printf '%s%d.%d' "$_sign" "$(( _r / 10 ))" "$(( _r % 10 ))"
 }
 
 read_gpu_mhz() {
-  _gf=$(cat /sys/devices/platform/1c500000.mali/cur_freq 2>/dev/null || echo 0)
-  if is_uint "$_gf" && [ "$_gf" -gt 0 ]; then
-    echo $((_gf / 1000))
-  else
-    echo 0
+  _gf_path="/sys/devices/platform/1c500000.mali/cur_freq"
+  if [ -r "$_gf_path" ]; then
+    IFS= read -r _gf < "$_gf_path" 2>/dev/null || _gf=0
+    if is_uint "$_gf" && [ "$_gf" -gt 0 ]; then
+      printf '%d' "$((_gf / 1000))"
+      return 0
+    fi
   fi
+  printf '0'
 }
 
 read_batt_ma() {
-  _bc=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null || echo 0)
-  awk -v c="${_bc:-0}" 'BEGIN { if (c ~ /^-?[0-9]+$/) printf "%.0f", c / 1000.0; else printf "0" }'
+  _bc_path="/sys/class/power_supply/battery/current_now"
+  if [ -r "$_bc_path" ]; then
+    IFS= read -r _bc < "$_bc_path" 2>/dev/null || _bc=0
+    if is_int "$_bc"; then
+      if [ "$_bc" -lt 0 ]; then
+        printf '%d' "$(( (_bc - 500) / 1000 ))"
+      else
+        printf '%d' "$(( (_bc + 500) / 1000 ))"
+      fi
+      return 0
+    fi
+  fi
+  printf '0'
 }
 
 read_batt_pct() {
-  _bp=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo 0)
-  if is_uint "$_bp"; then
-    echo "$_bp"
-  else
-    echo 0
+  _bp_path="/sys/class/power_supply/battery/capacity"
+  if [ -r "$_bp_path" ]; then
+    IFS= read -r _bp < "$_bp_path" 2>/dev/null || _bp=0
+    is_uint "$_bp" && { printf '%s' "$_bp"; return 0; }
   fi
+  printf '0'
 }
 
 read_guard_kv() {
@@ -305,10 +487,11 @@ capture_dmesg_raw() {
 
 dump_meminfo_compact() {
   _dmc_n="${1:-25}"
+  _dmc_to="${2:-5}"
   _dmc_out=""
   if command -v dumpsys >/dev/null 2>&1; then
     if command -v timeout >/dev/null 2>&1; then
-      _dmc_raw=$(timeout 5 dumpsys meminfo 2>/dev/null || true)
+      _dmc_raw=$(timeout "$_dmc_to" dumpsys meminfo 2>/dev/null || true)
     else
       _dmc_raw=$(dumpsys meminfo 2>/dev/null || true)
     fi
@@ -497,6 +680,20 @@ cmd_capture() {
       cat "$BOOT_LOG" 2>/dev/null || true
     else
       echo "(no $BOOT_LOG)"
+    fi
+    echo ""
+    echo "[ghostgms.state]"
+    if [ -r "$GHOSTGMS_STATE" ]; then
+      cat "$GHOSTGMS_STATE" 2>/dev/null || true
+    else
+      echo "(no $GHOSTGMS_STATE)"
+    fi
+    echo ""
+    echo "[ghostgms.log (last 60 lines)]"
+    if [ -r "$GHOSTGMS_LOG" ]; then
+      tail -n 60 "$GHOSTGMS_LOG" 2>/dev/null || true
+    else
+      echo "(no $GHOSTGMS_LOG)"
     fi
     echo ""
   } >> "$_out"
@@ -1038,6 +1235,17 @@ rt_write_session_meta() {
       echo "(no $GUARD_STATUS_FILE)"
     fi
     echo ""
+    echo "[ghostgms]"
+    if [ -r "$GHOSTGMS_STATE" ]; then
+      cat "$GHOSTGMS_STATE" 2>/dev/null || true
+    else
+      echo "(no $GHOSTGMS_STATE)"
+    fi
+    if [ -r "$GHOSTGMS_LOG" ]; then
+      echo "--- ghostgms.log tail 30 ---"
+      tail -n 30 "$GHOSTGMS_LOG" 2>/dev/null || true
+    fi
+    echo ""
     echo "[doze-whitelist]"
     if [ -r "$WHITELIST_FILE" ]; then
       _wl_cnt=$(grep -cvE '^[[:space:]]*(#|$)' "$WHITELIST_FILE" 2>/dev/null || echo 0)
@@ -1176,6 +1384,7 @@ rt_collect_events() {
     _last_lc=$(cat "$RT_STATE_LC" 2>/dev/null || true)
     _lc_filt="$RT_DIR/.lcf.$$"
     grep -iE 'odrefresh|dex2oat|artd|lowmemorykiller|lmkd|Kill |mmd|zram|Displayed |ANR in|Slow operation|thermal|powerhal|Choreographer|Skipped [0-9]+ frames' "$_lc_tmp" 2>/dev/null | \
+      grep -vE 'I pixel-thermal: (VIRTUAL-|cellular-emergency|Successfully update cdev)' | \
       awk -v prev="$_last_lc" -v statef="$RT_STATE_LC" '
         { lines[++n] = $0 }
         END {
@@ -1228,8 +1437,18 @@ rt_write_anomaly_snapshot() {
     if command -v dumpsys >/dev/null 2>&1; then
       case ",$_reason," in
         *,CHECKPOINT_10M,*|*,LOWMEM,*|*,SWAPFULL,*|*,THRASH,*|*,PSI_MEM,*|*,ALLOCSTALL,*|*,OOM,*)
+          _l1=0
+          if [ -r /proc/loadavg ]; then
+            IFS=' ' read -r _l1_raw _rest < /proc/loadavg 2>/dev/null || _l1_raw="0"
+            _l1=${_l1_raw%%.*}
+            is_uint "$_l1" || _l1=0
+          fi
           echo "[dumpsys meminfo compact]"
-          dump_meminfo_compact 20
+          if [ "$_l1" -ge 15 ]; then
+            echo "(dumpsys meminfo skipped: load>=15)"
+          else
+            dump_meminfo_compact 20 2
+          fi
           ;;
       esac
     fi
@@ -1334,8 +1553,10 @@ cmd_daemon_loop() {
   renice -n 5 "$$" >/dev/null 2>&1 || true
   trap 'rm -f "$RT_PID_FILE"; exit 0' INT TERM
 
+  rt_init_sensor_paths
   rt_load_settings
   rt_write_session_meta
+  _sz_kb=$(rt_dir_kb)
 
   _boot_up=$(read_uptime_s)
   _saved_dm=$(cat "$RT_STATE_DM" 2>/dev/null || echo "-1")
@@ -1358,8 +1579,9 @@ cmd_daemon_loop() {
   _started_ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
 
   while true; do
-    _now_epoch=$(date +%s 2>/dev/null || echo 0)
-    _now_ts=$(date '+%H:%M:%S' 2>/dev/null || echo "00:00:00")
+    set -- $(date '+%s %H:%M:%S' 2>/dev/null || echo "0 00:00:00")
+    _now_epoch=${1:-0}
+    _now_ts=${2:-00:00:00}
     _up_s=$(read_uptime_s)
     _dt_s=$((_up_s - _prev_up_s))
     [ "$_dt_s" -lt 1 ] && _dt_s=1
@@ -1407,15 +1629,13 @@ cmd_daemon_loop() {
     _p_cpu=$(extract_psi_avg10 /proc/pressure/cpu)
     _p_io=$(extract_psi_avg10 /proc/pressure/io)
     _p_mem=$(extract_psi_avg10 /proc/pressure/memory)
-    _p_mem_f=$(awk '/^full / {for (i=1;i<=NF;i++) if ($i ~ /^avg10=/) {sub("avg10=","",$i); print $i; exit}}' /proc/pressure/memory 2>/dev/null || echo "0.00")
-    [ -n "$_p_mem_f" ] || _p_mem_f="0.00"
+    _p_mem_f=$(extract_psi_full_avg10 /proc/pressure/memory)
 
     _big_c=$(read_thermal_c BIG)
     _mid_c=$(read_thermal_c MID)
     _bat_c=$(read_thermal_c battery)
     _quiet_c=$(read_thermal_c quiet_therm)
     [ "$_quiet_c" = "N/A" ] && _quiet_c="0.0"
-    _vskin_c=$(read_vskin_c)
     _c0=$(read_cool_state thermal-cpufreq-0)
     _c1=$(read_cool_state thermal-cpufreq-1)
     _c2=$(read_cool_state thermal-cpufreq-2)
@@ -1429,14 +1649,20 @@ cmd_daemon_loop() {
 
     rt_read_guard_all
     if [ "$_gstate" = "running" ]; then
-      [ "$_vskin_c" = "0.0" ] && [ "$_gvsk" != "0.0" ] && _vskin_c="$_gvsk"
+      if [ -n "$_gvsk" ] && [ "$_gvsk" != "0.0" ]; then
+        _vskin_c="$_gvsk"
+      else
+        _vskin_c=$(read_vskin_c)
+      fi
       _gcaps="${_gbgu}/${_gp6l}"
     else
+      _vskin_c=$(read_vskin_c)
       _scr="on"
       _tzone="OFF"
       _doze="ACTIVE"
-      _lbgu=$(cat /proc/vendor_sched/groups/bg/uclamp_max 2>/dev/null || echo 512)
-      _lp6k=$(cat /sys/devices/system/cpu/cpufreq/policy6/sched_pixel/limit_frequency 2>/dev/null || echo 2507000)
+      _lbgu=$(read_line_fast /proc/vendor_sched/groups/bg/uclamp_max 2>/dev/null || echo 512)
+      [ "$_lbgu" = "N/A" ] && _lbgu=512
+      _lp6k=$(read_line_fast /sys/devices/system/cpu/cpufreq/policy6/sched_pixel/limit_frequency 2>/dev/null || echo 2507000)
       is_uint "$_lp6k" || _lp6k=2507000
       _gcaps="${_lbgu}/$((_lp6k / 1000))"
     fi
@@ -1530,6 +1756,7 @@ cmd_daemon_loop() {
         _last_evt_epoch=$_now_epoch
         rt_collect_events "$_first"
         rt_rotate_if_needed
+        _sz_kb=$(rt_dir_kb)
         rt_load_settings
         if [ "$RT_ENABLED" != "1" ]; then
           break
@@ -1546,7 +1773,6 @@ cmd_daemon_loop() {
       fi
     fi
 
-    _sz_kb=$(rt_dir_kb)
     rt_write_status "running" "$$" "$_started_ts" "$_samples" "$_anom_count" "$_sleep_iv" "$_sz_kb" "$_now_ts" "$_flags"
     sleep "$_sleep_iv"
   done
@@ -1778,6 +2004,20 @@ cmd_daemon_export() {
       echo "(no kernel/logcat events captured)"
     fi
     echo ""
+    echo "[ghostgms.state]"
+    if [ -r "$GHOSTGMS_STATE" ]; then
+      cat "$GHOSTGMS_STATE" 2>/dev/null || true
+    else
+      echo "(no $GHOSTGMS_STATE)"
+    fi
+    echo ""
+    echo "[ghostgms.log (last 100 lines)]"
+    if [ -r "$GHOSTGMS_LOG" ]; then
+      tail -n 100 "$GHOSTGMS_LOG" 2>/dev/null || true
+    else
+      echo "(no $GHOSTGMS_LOG)"
+    fi
+    echo ""
     echo "===== SECTION 06: REALTIME TIME-SERIES TELEMETRY (metrics.tsv) ====="
     if [ -r "$RT_METRICS" ]; then
       rt_metrics_header
@@ -1891,6 +2131,15 @@ cmd_clear() {
 
 cmd="${1:-list}"
 [ "$#" -gt 0 ] && shift
+
+_RUST_BIN="$MODDIR/bin/caventus-bin"
+if [ "${CAVENTUS_NO_RUST:-0}" != "1" ] && [ -x "$_RUST_BIN" ]; then
+  case "$cmd" in
+    boot-snapshot|daemon-start|daemon-stop|daemon-status|daemon-loop|daemon-clear)
+      exec "$_RUST_BIN" diag "$cmd" "$@"
+      ;;
+  esac
+fi
 
 case "$cmd" in
   boot-snapshot)

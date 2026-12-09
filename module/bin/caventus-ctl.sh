@@ -11,6 +11,8 @@ DIAG_BIN="$CTL_DIR/caventus-diag.sh"
 [ -f "$DIAG_BIN" ] || DIAG_BIN="$MODDIR/bin/caventus-diag.sh"
 GUARD_BIN="$CTL_DIR/caventus-guard.sh"
 [ -f "$GUARD_BIN" ] || GUARD_BIN="$MODDIR/bin/caventus-guard.sh"
+GHOSTGMS_BIN="$CTL_DIR/caventus-ghostgms.sh"
+[ -f "$GHOSTGMS_BIN" ] || GHOSTGMS_BIN="$MODDIR/bin/caventus-ghostgms.sh"
 
 CONFIG_ENV="${CAVENTUS_CONFIG_ENV:-/data/adb/caventus/config.env}"
 LOG_FILE="${CAVENTUS_LOG_FILE:-/data/adb/caventus/caventus.log}"
@@ -48,6 +50,7 @@ set_defaults() {
   DEEPDOZE_GRACE_SEC=45
   DEEPDOZE_SKIP_CHARGING=1
   DISABLE_TRACING=1
+  GHOSTGMS_MODE=safe
   ART_DEX2OAT_FILTER=speed-profile
   ART_MADVISE_MB=64
   ART_BOOT_PROPS=0
@@ -129,6 +132,7 @@ validate_config_kv() {
     DEEPDOZE_GRACE_SEC)        in_range "$_v" 10 600 ;;
     DEEPDOZE_SKIP_CHARGING)    case "$_v" in 0|1) return 0 ;; *) return 1 ;; esac ;;
     DISABLE_TRACING)           case "$_v" in 0|1) return 0 ;; *) return 1 ;; esac ;;
+    GHOSTGMS_MODE)             case "$_v" in off|safe|aggressive) return 0 ;; *) return 1 ;; esac ;;
     ART_DEX2OAT_FILTER)        case "$_v" in speed-profile|speed|quicken|verify|everything) return 0 ;; *) return 1 ;; esac ;;
     ART_MADVISE_MB)            in_range "$_v" 8 256 ;;
     ART_BOOT_PROPS)            case "$_v" in 0|1) return 0 ;; *) return 1 ;; esac ;;
@@ -206,6 +210,7 @@ DEEPDOZE_MODE=$DEEPDOZE_MODE
 DEEPDOZE_GRACE_SEC=$DEEPDOZE_GRACE_SEC
 DEEPDOZE_SKIP_CHARGING=$DEEPDOZE_SKIP_CHARGING
 DISABLE_TRACING=$DISABLE_TRACING
+GHOSTGMS_MODE=$GHOSTGMS_MODE
 ART_DEX2OAT_FILTER=$ART_DEX2OAT_FILTER
 ART_MADVISE_MB=$ART_MADVISE_MB
 ART_BOOT_PROPS=$ART_BOOT_PROPS
@@ -1034,6 +1039,7 @@ cmd_status() {
   echo "ART        : dex2oat-filter=$(getprop dalvik.vm.dex2oat-filter 2>/dev/null) | image-filter=$(getprop dalvik.vm.image-dex2oat-filter 2>/dev/null)"
   echo "Watchdog   : enabled=$WATCHDOG_ENABLED | state=$wd_state"
   echo "Guard      : $(sh "$GUARD_BIN" status 2>/dev/null || echo 'stopped|0|balanced|gentle|on|OFF|ACTIVE')"
+  echo "GhostGMS   : $(sh "$GHOSTGMS_BIN" status 2>/dev/null || echo 'off|0|0|0|never|none')"
 }
 
 cmd_status_json() {
@@ -1173,6 +1179,18 @@ cmd_status_json() {
   _gd_run=false
   [ "$_gd_state" = "running" ] && _gd_run=true
 
+  _gg_raw=$(sh "$GHOSTGMS_BIN" status 2>/dev/null || echo "off|0|0|0|never|none")
+  _old_ifs="$IFS"
+  IFS='|'
+  set -- $_gg_raw
+  IFS="$_old_ifs"
+  _gg_mode=${1:-off}
+  _gg_dis=${2:-0}; is_uint "$_gg_dis" || _gg_dis=0
+  _gg_fail=${3:-0}; is_uint "$_gg_fail" || _gg_fail=0
+  _gg_tot=${4:-0}; is_uint "$_gg_tot" || _gg_tot=0
+  _gg_ts=${5:-never}
+  _gg_la=${6:-none}
+
   printf '{"device":"%s","android":"%s","build":"%s","kernel":"%s","uptime":"%s",' \
     "$(json_escape "$_dev")" "$(json_escape "$_and")" "$(json_escape "$_bld")" "$(json_escape "$_kern")" "$(json_escape "$_up")"
   printf '"ram":{"total_kb":%s,"free_kb":%s,"available_kb":%s,"cached_kb":%s,"swap_total_kb":%s,"swap_free_kb":%s,"swap_used_kb":%s},' \
@@ -1203,11 +1221,13 @@ cmd_status_json() {
     "$(json_escape "$_dd_ts")" "$(json_escape "$_dd_flags")"
   printf '"guard":{"running":%s,"pid":%s,"thermal_profile":"%s","doze_mode":"%s","screen":"%s","thermal_zone":"%s","doze_state":"%s","vskin_c":"%s","quiet_c":"%s","batt_ma":"%s","batt_pct":"%s","standby_ma_avg":"%s","standby_ma_min":"%s","standby_ma_max":"%s","doze_cycles":%s,"restricted_cnt":%s,"bg_uclamp":%s,"p6_lim_mhz":%s,"gpu_max_mhz":%s,"last_event":"%s"},' \
     "$_gd_run" "$_gd_pid" "$(json_escape "$_gd_tp")" "$(json_escape "$_gd_dm")" "$(json_escape "$_gd_scr")" "$(json_escape "$_gd_tz")" "$(json_escape "$_gd_ds")" "$(json_escape "$_gd_vsk")" "$(json_escape "$_gd_qc")" "$(json_escape "$_gd_bma")" "$(json_escape "$_gd_bpct")" "$(json_escape "$_gd_savg")" "$(json_escape "$_gd_smin")" "$(json_escape "$_gd_smax")" "$_gd_dcyc" "$_gd_rcnt" "$_gd_bgu" "$_gd_p6l" "$_gd_gpul" "$(json_escape "$_gd_le")"
-  printf '"config":{"CONFIG_SCHEMA_VERSION":%s,"ZRAM_SIZE_MB":%s,"ZRAM_ALGO":"%s","MMD_ZRAM_SYNC":%s,"ZRAM_RUNTIME_RESIZE":%s,"SWAPOFF_HEADROOM_PCT":%s,"VM_SWAPPINESS":%s,"VM_VFS_CACHE_PRESSURE":%s,"VM_WATERMARK_SCALE_FACTOR":%s,"VM_DIRTY_BACKGROUND_RATIO":%s,"VM_DIRTY_RATIO":%s,"VM_PAGE_CLUSTER":%s,"VM_STAT_INTERVAL":%s,"MGLRU_ENABLED":%s,"MGLRU_MIN_TTL_MS":%s,"THP_MODE":"%s","SCHED_PROFILE":"%s","CPU_RATE_PROFILE":"%s","IO_SCHEDULER":"%s","IO_READ_AHEAD_KB":%s,"IO_NR_REQUESTS":%s,"GPU_POWER_POLICY":"%s","GPU_DVFS_PERIOD_MS":%s,"SF_TUNING_MODE":"%s","WATCHDOG_ENABLED":%s,"THERMAL_PROFILE":"%s","DEEPDOZE_MODE":"%s","DEEPDOZE_GRACE_SEC":%s,"DEEPDOZE_SKIP_CHARGING":%s,"DISABLE_TRACING":%s,"ART_DEX2OAT_FILTER":"%s","ART_MADVISE_MB":%s,"ART_BOOT_PROPS":%s,"LMKD_USE_PSI":"%s","LMKD_PSI_PARTIAL_MS":%s,"LMKD_PSI_COMPLETE_MS":%s,"LMKD_THRASHING_LIMIT":%s,"LMKD_THRASHING_DECAY":%s,"LMKD_SWAP_FREE_LOW_PCT":%s,"LMKD_SWAP_UTIL_MAX":%s,"LMKD_KILL_HEAVIEST":"%s","LMKD_KILL_TIMEOUT_MS":%s,"LMKD_DOWNGRADE_PRESSURE":%s,"AUTO_BOOT_DIAG":%s,"DIAG_DAEMON_ENABLED":%s,"DIAG_DAEMON_INTERVAL_SEC":%s,"DIAG_DAEMON_MAX_MB":%s,"ACTION_MODE":"%s","RECOMPILE_SCOPE":"%s"}}\n' \
+  printf '"ghostgms":{"mode":"%s","disabled_cnt":%s,"failed_cnt":%s,"total_cnt":%s,"applied_ts":"%s","last_action":"%s"},' \
+    "$(json_escape "$_gg_mode")" "$_gg_dis" "$_gg_fail" "$_gg_tot" "$(json_escape "$_gg_ts")" "$(json_escape "$_gg_la")"
+  printf '"config":{"CONFIG_SCHEMA_VERSION":%s,"ZRAM_SIZE_MB":%s,"ZRAM_ALGO":"%s","MMD_ZRAM_SYNC":%s,"ZRAM_RUNTIME_RESIZE":%s,"SWAPOFF_HEADROOM_PCT":%s,"VM_SWAPPINESS":%s,"VM_VFS_CACHE_PRESSURE":%s,"VM_WATERMARK_SCALE_FACTOR":%s,"VM_DIRTY_BACKGROUND_RATIO":%s,"VM_DIRTY_RATIO":%s,"VM_PAGE_CLUSTER":%s,"VM_STAT_INTERVAL":%s,"MGLRU_ENABLED":%s,"MGLRU_MIN_TTL_MS":%s,"THP_MODE":"%s","SCHED_PROFILE":"%s","CPU_RATE_PROFILE":"%s","IO_SCHEDULER":"%s","IO_READ_AHEAD_KB":%s,"IO_NR_REQUESTS":%s,"GPU_POWER_POLICY":"%s","GPU_DVFS_PERIOD_MS":%s,"SF_TUNING_MODE":"%s","WATCHDOG_ENABLED":%s,"THERMAL_PROFILE":"%s","DEEPDOZE_MODE":"%s","DEEPDOZE_GRACE_SEC":%s,"DEEPDOZE_SKIP_CHARGING":%s,"DISABLE_TRACING":%s,"GHOSTGMS_MODE":"%s","ART_DEX2OAT_FILTER":"%s","ART_MADVISE_MB":%s,"ART_BOOT_PROPS":%s,"LMKD_USE_PSI":"%s","LMKD_PSI_PARTIAL_MS":%s,"LMKD_PSI_COMPLETE_MS":%s,"LMKD_THRASHING_LIMIT":%s,"LMKD_THRASHING_DECAY":%s,"LMKD_SWAP_FREE_LOW_PCT":%s,"LMKD_SWAP_UTIL_MAX":%s,"LMKD_KILL_HEAVIEST":"%s","LMKD_KILL_TIMEOUT_MS":%s,"LMKD_DOWNGRADE_PRESSURE":%s,"AUTO_BOOT_DIAG":%s,"DIAG_DAEMON_ENABLED":%s,"DIAG_DAEMON_INTERVAL_SEC":%s,"DIAG_DAEMON_MAX_MB":%s,"ACTION_MODE":"%s","RECOMPILE_SCOPE":"%s"}}\n' \
     "$CONFIG_SCHEMA_VERSION" "$ZRAM_SIZE_MB" "$ZRAM_ALGO" "$MMD_ZRAM_SYNC" "$ZRAM_RUNTIME_RESIZE" "$SWAPOFF_HEADROOM_PCT" \
     "$VM_SWAPPINESS" "$VM_VFS_CACHE_PRESSURE" "$VM_WATERMARK_SCALE_FACTOR" "$VM_DIRTY_BACKGROUND_RATIO" "$VM_DIRTY_RATIO" "$VM_PAGE_CLUSTER" "$VM_STAT_INTERVAL" "$MGLRU_ENABLED" "$MGLRU_MIN_TTL_MS" \
     "$THP_MODE" "$SCHED_PROFILE" "$CPU_RATE_PROFILE" "$IO_SCHEDULER" "$IO_READ_AHEAD_KB" "$IO_NR_REQUESTS" "$GPU_POWER_POLICY" "$GPU_DVFS_PERIOD_MS" "$SF_TUNING_MODE" "$WATCHDOG_ENABLED" \
-    "$THERMAL_PROFILE" "$DEEPDOZE_MODE" "$DEEPDOZE_GRACE_SEC" "$DEEPDOZE_SKIP_CHARGING" "$DISABLE_TRACING" \
+    "$THERMAL_PROFILE" "$DEEPDOZE_MODE" "$DEEPDOZE_GRACE_SEC" "$DEEPDOZE_SKIP_CHARGING" "$DISABLE_TRACING" "$GHOSTGMS_MODE" \
     "$ART_DEX2OAT_FILTER" "$ART_MADVISE_MB" "$ART_BOOT_PROPS" \
     "$LMKD_USE_PSI" "$LMKD_PSI_PARTIAL_MS" "$LMKD_PSI_COMPLETE_MS" "$LMKD_THRASHING_LIMIT" "$LMKD_THRASHING_DECAY" "$LMKD_SWAP_FREE_LOW_PCT" "$LMKD_SWAP_UTIL_MAX" "$LMKD_KILL_HEAVIEST" "$LMKD_KILL_TIMEOUT_MS" "$LMKD_DOWNGRADE_PRESSURE" \
     "$AUTO_BOOT_DIAG" "$DIAG_DAEMON_ENABLED" "$DIAG_DAEMON_INTERVAL_SEC" "$DIAG_DAEMON_MAX_MB" "$ACTION_MODE" "$RECOMPILE_SCOPE"
@@ -1420,9 +1440,12 @@ case "$cmd" in
       else
         sh "$GUARD_BIN" stop >/dev/null 2>&1 || true
       fi
+      if [ "${CAVENTUS_NO_GHOSTGMS:-0}" != "1" ]; then
+        sh "$GHOSTGMS_BIN" apply "$GHOSTGMS_MODE" </dev/null >/dev/null 2>&1 &
+      fi
     fi
     _apply_t1=$(date +%s 2>/dev/null || echo 0)
-    log_msg "Caventus apply finished in $((_apply_t1 - _apply_t0))s (zram=$((_z_t1 - _z_t0))s, sched=$SCHED_PROFILE, cpu=$CPU_RATE_PROFILE, thermal=$THERMAL_PROFILE, doze=$DEEPDOZE_MODE)."
+    log_msg "Caventus apply finished in $((_apply_t1 - _apply_t0))s (zram=$((_z_t1 - _z_t0))s, sched=$SCHED_PROFILE, cpu=$CPU_RATE_PROFILE, thermal=$THERMAL_PROFILE, doze=$DEEPDOZE_MODE, ghostgms=$GHOSTGMS_MODE)."
     ;;
   save-config)
     cmd_save_config "$@"
@@ -1440,6 +1463,9 @@ case "$cmd" in
     cmd_status
     ;;
   status-json)
+    if [ "${CAVENTUS_NO_RUST:-0}" != "1" ] && [ -x "$CTL_DIR/caventus-bin" ]; then
+      exec "$CTL_DIR/caventus-bin" ctl status-json
+    fi
     cmd_status_json
     ;;
   compact)
@@ -1511,8 +1537,29 @@ case "$cmd" in
   doze-whitelist-remove)
     exec sh "$GUARD_BIN" whitelist-remove "$@"
     ;;
+  ghostgms-apply)
+    exec sh "$GHOSTGMS_BIN" apply "$@"
+    ;;
+  ghostgms-restore)
+    exec sh "$GHOSTGMS_BIN" restore
+    ;;
+  ghostgms-toggle)
+    exec sh "$GHOSTGMS_BIN" toggle
+    ;;
+  ghostgms-status)
+    exec sh "$GHOSTGMS_BIN" status
+    ;;
+  ghostgms-logs)
+    exec sh "$GHOSTGMS_BIN" logs "$@"
+    ;;
+  ghostgms-clear-logs)
+    exec sh "$GHOSTGMS_BIN" clear-logs
+    ;;
+  ghostgms-clean)
+    exec sh "$GHOSTGMS_BIN" clean
+    ;;
   help|-h|--help)
-    echo "Usage: $0 {apply|save-config KEY=VAL...|migrate-config|init-defaults|reset-defaults|status|status-json|compact|recompile [--filter=speed-profile] [--scope=all|third_party] [--reset] [--force]|logs [N]|clear-logs|diag-capture|diag-boot-snapshot|diag-list|diag-read|diag-clear|diag-daemon-start|diag-daemon-stop|diag-daemon-status|diag-daemon-export|diag-daemon-clear|guard-start|guard-stop|guard-status|doze-whitelist-list|doze-whitelist-add|doze-whitelist-remove|watchdog-start|watchdog-stop|help}"
+    echo "Usage: $0 {apply|save-config KEY=VAL...|migrate-config|init-defaults|reset-defaults|status|status-json|compact|recompile [--filter=speed-profile] [--scope=all|third_party] [--reset] [--force]|logs [N]|clear-logs|diag-capture|diag-boot-snapshot|diag-list|diag-read|diag-clear|diag-daemon-start|diag-daemon-stop|diag-daemon-status|diag-daemon-export|diag-daemon-clear|guard-start|guard-stop|guard-status|doze-whitelist-list|doze-whitelist-add|doze-whitelist-remove|ghostgms-apply|ghostgms-restore|ghostgms-toggle|ghostgms-status|ghostgms-logs|ghostgms-clear-logs|ghostgms-clean|watchdog-start|watchdog-stop|help}"
     ;;
   *)
     echo "Unknown command: $cmd" >&2

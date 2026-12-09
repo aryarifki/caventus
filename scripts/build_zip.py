@@ -26,7 +26,11 @@ def read_module_prop(prop_path: Path) -> dict[str, str]:
 
 
 def is_executable_entry(rel_path: str) -> bool:
-    return rel_path.endswith(".sh") or rel_path == "META-INF/com/google/android/update-binary"
+    return (
+        rel_path.endswith(".sh")
+        or rel_path == "bin/caventus-bin"
+        or rel_path == "META-INF/com/google/android/update-binary"
+    )
 
 
 def build_zip() -> tuple[Path, Path]:
