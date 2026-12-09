@@ -1191,8 +1191,11 @@ cmd_status_json() {
   _gg_ts=${5:-never}
   _gg_la=${6:-none}
 
-  printf '{"device":"%s","android":"%s","build":"%s","kernel":"%s","uptime":"%s",' \
-    "$(json_escape "$_dev")" "$(json_escape "$_and")" "$(json_escape "$_bld")" "$(json_escape "$_kern")" "$(json_escape "$_up")"
+  _mod_ver=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)
+  [ -z "$_mod_ver" ] && _mod_ver="v2.1.1"
+
+  printf '{"version":"%s","device":"%s","android":"%s","build":"%s","kernel":"%s","uptime":"%s",' \
+    "$(json_escape "$_mod_ver")" "$(json_escape "$_dev")" "$(json_escape "$_and")" "$(json_escape "$_bld")" "$(json_escape "$_kern")" "$(json_escape "$_up")"
   printf '"ram":{"total_kb":%s,"free_kb":%s,"available_kb":%s,"cached_kb":%s,"swap_total_kb":%s,"swap_free_kb":%s,"swap_used_kb":%s},' \
     "$_mt" "$_mf" "$_ma" "$_ca" "$_st" "$_sf" "$_su"
   printf '"zram":{"disksize_bytes":%s,"active_algo":"%s","avail_algos":"%s","backing_dev":"%s","orig_data_bytes":%s,"compr_data_bytes":%s,"mem_used_bytes":%s},' \

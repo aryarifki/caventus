@@ -19,6 +19,21 @@ fn pid_running(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn read_module_version() -> String {
+    let prop_path = moddir().join("module.prop");
+    if let Ok(content) = std::fs::read_to_string(&prop_path) {
+        for line in content.lines() {
+            if let Some(rest) = line.strip_prefix("version=") {
+                let v = rest.trim();
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+    }
+    format!("v{}", env!("CARGO_PKG_VERSION"))
+}
+
 fn cmd_status_json() -> i32 {
     let cfg_path = PathBuf::from(env_or("CAVENTUS_CONFIG_ENV", "/data/adb/caventus/config.env"));
     let cfg = CaventusConfig::load(&cfg_path);
@@ -144,10 +159,10 @@ fn cmd_status_json() -> i32 {
     let gg_ts = gg.get(4).copied().unwrap_or("never");
     let gg_la = gg.get(5).copied().unwrap_or("none");
 
-    let _ = moddir();
+    let mod_ver = read_module_version();
 
     println!(
-        "{{\"device\":\"{}\",\"android\":\"{}\",\"build\":\"{}\",\"kernel\":\"{}\",\"uptime\":\"{}\",\
+        "{{\"version\":\"{}\",\"device\":\"{}\",\"android\":\"{}\",\"build\":\"{}\",\"kernel\":\"{}\",\"uptime\":\"{}\",\
         \"ram\":{{\"total_kb\":{},\"free_kb\":{},\"available_kb\":{},\"cached_kb\":{},\"swap_total_kb\":{},\"swap_free_kb\":{},\"swap_used_kb\":{}}},\
         \"zram\":{{\"disksize_bytes\":{},\"active_algo\":\"{}\",\"avail_algos\":\"{}\",\"backing_dev\":\"{}\",\"orig_data_bytes\":{},\"compr_data_bytes\":{},\"mem_used_bytes\":{}}},\
         \"vm\":{{\"swappiness\":\"{}\",\"vfs_cache_pressure\":\"{}\",\"watermark_scale_factor\":\"{}\",\"dirty_background_ratio\":\"{}\",\"dirty_ratio\":\"{}\",\"page_cluster\":\"{}\",\"mglru_enabled\":\"{}\",\"mglru_min_ttl_ms\":\"{}\"}},\
@@ -164,7 +179,7 @@ fn cmd_status_json() -> i32 {
         \"guard\":{{\"running\":{},\"pid\":{},\"thermal_profile\":\"{}\",\"doze_mode\":\"{}\",\"screen\":\"{}\",\"thermal_zone\":\"{}\",\"doze_state\":\"{}\",\"vskin_c\":\"{}\",\"quiet_c\":\"{}\",\"batt_ma\":\"{}\",\"batt_pct\":\"{}\",\"standby_ma_avg\":\"{}\",\"standby_ma_min\":\"{}\",\"standby_ma_max\":\"{}\",\"doze_cycles\":{},\"restricted_cnt\":{},\"bg_uclamp\":{},\"p6_lim_mhz\":{},\"gpu_max_mhz\":{},\"last_event\":\"{}\"}},\
         \"ghostgms\":{{\"mode\":\"{}\",\"disabled_cnt\":{},\"failed_cnt\":{},\"total_cnt\":{},\"applied_ts\":\"{}\",\"last_action\":\"{}\"}},\
         \"config\":{{\"CONFIG_SCHEMA_VERSION\":{},\"ZRAM_SIZE_MB\":{},\"ZRAM_ALGO\":\"{}\",\"MMD_ZRAM_SYNC\":{},\"ZRAM_RUNTIME_RESIZE\":{},\"SWAPOFF_HEADROOM_PCT\":{},\"VM_SWAPPINESS\":{},\"VM_VFS_CACHE_PRESSURE\":{},\"VM_WATERMARK_SCALE_FACTOR\":{},\"VM_DIRTY_BACKGROUND_RATIO\":{},\"VM_DIRTY_RATIO\":{},\"VM_PAGE_CLUSTER\":{},\"VM_STAT_INTERVAL\":{},\"MGLRU_ENABLED\":{},\"MGLRU_MIN_TTL_MS\":{},\"THP_MODE\":\"{}\",\"SCHED_PROFILE\":\"{}\",\"CPU_RATE_PROFILE\":\"{}\",\"IO_SCHEDULER\":\"{}\",\"IO_READ_AHEAD_KB\":{},\"IO_NR_REQUESTS\":{},\"GPU_POWER_POLICY\":\"{}\",\"GPU_DVFS_PERIOD_MS\":{},\"SF_TUNING_MODE\":\"{}\",\"WATCHDOG_ENABLED\":{},\"THERMAL_PROFILE\":\"{}\",\"DEEPDOZE_MODE\":\"{}\",\"DEEPDOZE_GRACE_SEC\":{},\"DEEPDOZE_SKIP_CHARGING\":{},\"DISABLE_TRACING\":{},\"GHOSTGMS_MODE\":\"{}\",\"ART_DEX2OAT_FILTER\":\"{}\",\"ART_MADVISE_MB\":{},\"ART_BOOT_PROPS\":{},\"LMKD_USE_PSI\":\"{}\",\"LMKD_PSI_PARTIAL_MS\":{},\"LMKD_PSI_COMPLETE_MS\":{},\"LMKD_THRASHING_LIMIT\":{},\"LMKD_THRASHING_DECAY\":{},\"LMKD_SWAP_FREE_LOW_PCT\":{},\"LMKD_SWAP_UTIL_MAX\":{},\"LMKD_KILL_HEAVIEST\":\"{}\",\"LMKD_KILL_TIMEOUT_MS\":{},\"LMKD_DOWNGRADE_PRESSURE\":{},\"AUTO_BOOT_DIAG\":{},\"DIAG_DAEMON_ENABLED\":{},\"DIAG_DAEMON_INTERVAL_SEC\":{},\"DIAG_DAEMON_MAX_MB\":{},\"ACTION_MODE\":\"{}\",\"RECOMPILE_SCOPE\":\"{}\"}}}}",
-        json_escape(&dev), json_escape(&and), json_escape(&bld), json_escape(&kern), json_escape(&up),
+        json_escape(&mod_ver), json_escape(&dev), json_escape(&and), json_escape(&bld), json_escape(&kern), json_escape(&up),
         mi.total_kb, mi.free_kb, mi.avail_kb, mi.cached_kb, mi.swap_total_kb, mi.swap_free_kb, mi.swap_used_kb(),
         zsize, json_escape(&zactive), json_escape(&zalgos), json_escape(&zbdev), zorig, zcompr, zmem,
         json_escape(&v_swap), json_escape(&v_vfs), json_escape(&v_wm), json_escape(&v_dbr), json_escape(&v_dr), json_escape(&v_pc), json_escape(&mglru_en), json_escape(&mglru_ttl),

@@ -50,7 +50,7 @@ extern "C" {
     fn socket(domain: i32, ty: i32, protocol: i32) -> i32;
     fn bind(fd: i32, addr: *const SockAddrNl, addrlen: u32) -> i32;
     fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
-    fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
+    fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
     fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
     fn close(fd: i32) -> i32;
 }
@@ -206,7 +206,7 @@ impl KernelWatcher {
         let mut buf = [0u8; 4096];
         let hdr_sz = size_of::<InotifyEventHeader>();
         loop {
-            let n = unsafe { read(self.inotify_fd, buf.as_mut_ptr(), buf.len()) };
+            let n = unsafe { read(self.inotify_fd, buf.as_mut_ptr() as *mut std::ffi::c_void, buf.len()) };
             if n <= 0 {
                 break;
             }

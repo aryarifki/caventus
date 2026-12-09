@@ -1,7 +1,7 @@
 id=caventus_oriole_ram
 name=Caventus — Pixel 6 (oriole) RAM Optimizer
-version=v2.1.0
-versionCode=210
+version=v2.1.1
+versionCode=211
 author=aryarifki
 description=Pixel 6 (oriole/gs101) optimizer powered by event-driven Rust native engine (caventus-bin: inotify config/whitelist + netlink power_supply uevent, thermal guard + 90C emergency, DeepDoze, 42-col diag, status-json, overlay-free GhostGMS Legacy 1.3 + logger), 6 GB lz77eh zRAM, VM wm=50/swap=60, PSI LMKD (35/20%).
 updateJson=https://raw.githubusercontent.com/aryarifki/caventus/main/update.json

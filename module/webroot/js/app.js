@@ -15,6 +15,15 @@ const I18N = {
     tile_iogpu: 'UFS I/O & Mali GPU',
     tile_thermal: 'Thermal Guard (GS101)',
     tile_doze: 'DeepDoze & Baterai',
+    tile_ghostgms: 'GhostGMS Legacy',
+    main_tuning_title: 'Pengaturan Utama',
+    main_tuning_desc: 'Kontrol inti suhu, baterai, GMS, dan ukuran zRAM.',
+    ghostgms_label: 'GhostGMS Legacy',
+    adv_tuning_title: 'Pengaturan Lanjutan (Kernel & Sistem)',
+    adv_tuning_sub: 'Whitelist DeepDoze, zRAM algo, ART, LMKD, VM, Scheduler, I/O, GPU',
+    adv_tools_title: 'Opsi Tools Lanjutan',
+    adv_tools_sub: 'Tombol Action KernelSU & Drift Guard Watchdog',
+    btn_ghostgms_logs: 'Log GhostGMS',
     quick_actions: 'Aksi Cepat',
     quick_actions_desc: 'Jalankan langsung di perangkat tanpa menunggu reboot.',
     qa_compact_title: 'Compact zRAM + Reinit LMKD',
@@ -138,6 +147,15 @@ const I18N = {
     tile_iogpu: 'UFS I/O & Mali GPU',
     tile_thermal: 'Thermal Guard (GS101)',
     tile_doze: 'DeepDoze & Battery',
+    tile_ghostgms: 'GhostGMS Legacy',
+    main_tuning_title: 'Essential Settings',
+    main_tuning_desc: 'Core controls for thermal, battery, GMS, and zRAM size.',
+    ghostgms_label: 'GhostGMS Legacy',
+    adv_tuning_title: 'Advanced Settings (Kernel & System)',
+    adv_tuning_sub: 'DeepDoze Whitelist, zRAM algo, ART, LMKD, VM, Scheduler, I/O, GPU',
+    adv_tools_title: 'Advanced Tools Options',
+    adv_tools_sub: 'KernelSU Action Button & Drift Guard Watchdog',
+    btn_ghostgms_logs: 'GhostGMS Logs',
     quick_actions: 'Quick Actions',
     quick_actions_desc: 'Run directly on the device without rebooting.',
     qa_compact_title: 'Compact zRAM + Reinit LMKD',
@@ -369,18 +387,34 @@ function renderTelemetry(data) {
   const orig = Number(data.zram.orig_data_bytes || 0);
   const compr = Number(data.zram.compr_data_bytes || 0);
   const ratio = compr > 0 ? `${(orig / compr).toFixed(2)}x` : '—';
-  $('tile-ratio').textContent = ratio;
-  $('tile-algo').textContent = `algo: ${activeAlgo}`;
+  if ($('tile-ratio')) $('tile-ratio').textContent = ratio;
+  if ($('tile-algo')) $('tile-algo').textContent = `algo: ${activeAlgo}`;
 
-  $('tile-art').textContent = data.art.dex2oat_filter || '—';
+  if ($('tile-art')) $('tile-art').textContent = data.art.dex2oat_filter || '—';
   const madvMb = Math.round(Number(data.art.madvise_odex_bytes || 0) / 1048576);
-  $('tile-madvise').textContent = `madvise: ${madvMb} MB`;
+  if ($('tile-madvise')) $('tile-madvise').textContent = `madvise: ${madvMb} MB`;
 
-  $('tile-lmkd').textContent = `${data.lmkd.psi_partial_ms}ms / ${data.lmkd.thrashing_limit}`;
-  $('tile-swaplow').textContent = `swap_low: ${data.lmkd.swap_free_low_pct}%`;
+  if ($('tile-lmkd')) $('tile-lmkd').textContent = `${data.lmkd.psi_partial_ms}ms / ${data.lmkd.thrashing_limit}`;
+  if ($('tile-swaplow')) $('tile-swaplow').textContent = `swap_low: ${data.lmkd.swap_free_low_pct}%`;
 
-  $('tile-vm').textContent = `swap ${data.vm.swappiness} · wm ${data.vm.watermark_scale_factor}`;
-  $('tile-mglru').textContent = `mglru: ${data.vm.mglru_enabled} · thp: ${data.thp?.enabled || 'never'}`;
+  if ($('tile-vm')) $('tile-vm').textContent = `swap ${data.vm.swappiness} · wm ${data.vm.watermark_scale_factor}`;
+  if ($('tile-mglru')) $('tile-mglru').textContent = `mglru: ${data.vm.mglru_enabled} · thp: ${data.thp?.enabled || 'never'}`;
+
+  if ($('about-version') && data.version) {
+    $('about-version').textContent = `Caventus ${data.version}`;
+  }
+
+  const gg = data.ghostgms || {};
+  const ggMode = gg.mode || data.config?.GHOSTGMS_MODE || 'off';
+  if ($('tile-ghostgms')) {
+    $('tile-ghostgms').textContent = ggMode;
+  }
+  if ($('tile-ghostgms-sub')) {
+    $('tile-ghostgms-sub').textContent = `${gg.disabled_cnt || 0}/${gg.total_cnt || 0} disabled`;
+  }
+  if ($('ghostgms-status-badge')) {
+    $('ghostgms-status-badge').textContent = `Mode: ${ggMode} · ${gg.disabled_cnt || 0}/${gg.total_cnt || 0} disabled · fail ${gg.failed_cnt || 0}`;
+  }
 
   if ($('tile-sched')) {
     $('tile-sched').textContent = `${data.sched?.profile || 'balanced'} · ${data.cpufreq?.profile || 'responsive'}`;
@@ -500,6 +534,7 @@ function syncControlsFromDraft() {
   setChipSelection('chips-SF_TUNING_MODE', draftConfig.SF_TUNING_MODE);
   setChipSelection('chips-THERMAL_PROFILE', draftConfig.THERMAL_PROFILE ?? 'balanced');
   setChipSelection('chips-DEEPDOZE_MODE', draftConfig.DEEPDOZE_MODE ?? 'balanced');
+  setChipSelection('chips-GHOSTGMS_MODE', draftConfig.GHOSTGMS_MODE ?? 'safe');
   setChipSelection('chips-ART_DEX2OAT_FILTER', draftConfig.ART_DEX2OAT_FILTER);
   setChipSelection('chips-RECOMPILE_SCOPE', draftConfig.RECOMPILE_SCOPE);
   setChipSelection('chips-ACTION_MODE', draftConfig.ACTION_MODE);
@@ -915,6 +950,7 @@ function wireControls() {
     'SF_TUNING_MODE',
     'THERMAL_PROFILE',
     'DEEPDOZE_MODE',
+    'GHOSTGMS_MODE',
     'ART_DEX2OAT_FILTER',
     'RECOMPILE_SCOPE',
     'ACTION_MODE',
@@ -984,6 +1020,10 @@ function wireControls() {
     showSnackbar(currentLang === 'id' ? 'Arsip diagnostik dibersihkan' : 'Diagnostic archives cleared');
   });
   $('btn-refresh-logs').addEventListener('click', refreshLogs);
+  $('btn-ghostgms-logs')?.addEventListener('click', async () => {
+    const res = await callCtl(['ghostgms-logs', '120']);
+    $('log-terminal').textContent = res.stdout || res.stderr || 'No GhostGMS logs yet.';
+  });
   $('btn-clear-logs').addEventListener('click', async () => {
     await callCtl(['clear-logs']);
     refreshLogs();

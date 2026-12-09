@@ -1,5 +1,11 @@
 # Caventus Changelog
 
+## v2.1.1 (2026-12-09)
+- **WebUI Version Sync & Streamlined UI:**
+  - Fixed hardcoded `v1.0.1-ci` label in Settings; WebUI now reads dynamic module `version` directly from `status-json` (`module.prop`).
+  - Simplified Home & Tuning pages: 4 core telemetry tiles, 4 essential daily controls (Thermal Guard, Smart DeepDoze, GhostGMS Legacy `off`/`safe`/`aggressive`, and zRAM Size), plus a collapsible **Advanced Settings** section for kernel/VM/ART/LMKD/Scheduler/I/O/GPU knobs.
+  - Added **GhostGMS Logs** viewer button in Tools and collapsed advanced Tools options.
+
 ## v2.1.0 (2026-12-09)
 - **Event-driven Rust Native Engine (`caventus-bin`):**
   - Replaced periodic `config.env` polling in `guard` and `diag` with kernel `inotify` (`config.env` + `doze-whitelist.txt`) for instant zero-polling reload on atomic writes.

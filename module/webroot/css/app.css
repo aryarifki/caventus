@@ -863,3 +863,50 @@ main {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+/* ===== Collapsible Advanced Accordion ===== */
+
+details.m3-advanced {
+  margin-top: 2px;
+  border-radius: var(--radius-card);
+  background: var(--md-sys-color-surface-container-low);
+  overflow: hidden;
+}
+
+summary.m3-advanced__summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 18px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+summary.m3-advanced__summary::-webkit-details-marker {
+  display: none;
+}
+
+summary.m3-advanced__summary:active {
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.m3-advanced__chevron {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+details.m3-advanced[open] .m3-advanced__chevron {
+  transform: rotate(180deg);
+}
+
+.m3-advanced__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 12px 14px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}

@@ -5,6 +5,7 @@ const EXEC_TIMEOUT_MS = 30000;
 const SPAWN_TIMEOUT_MS = 600000;
 
 let mockState = {
+  version: 'v2.1.1',
   device: 'oriole',
   android: '17',
   build: 'CP3A.261005.002.A1',
@@ -119,6 +120,14 @@ let mockState = {
     gpu_max_mhz: 848,
     last_event: 'guard_started',
   },
+  ghostgms: {
+    mode: 'safe',
+    disabled_cnt: 36,
+    failed_cnt: 0,
+    total_cnt: 36,
+    applied_ts: '2026-12-09 18:00:00',
+    last_action: 'apply_safe',
+  },
   config: {
     CONFIG_SCHEMA_VERSION: 6,
     ZRAM_SIZE_MB: 6144,
@@ -150,6 +159,7 @@ let mockState = {
     DEEPDOZE_GRACE_SEC: 45,
     DEEPDOZE_SKIP_CHARGING: 1,
     DISABLE_TRACING: 1,
+    GHOSTGMS_MODE: 'safe',
     ART_DEX2OAT_FILTER: 'speed-profile',
     ART_MADVISE_MB: 64,
     ART_BOOT_PROPS: 0,
@@ -415,6 +425,13 @@ function handleMockCtl(args) {
   }
   if (cmd === 'logs') {
     return Promise.resolve({ code: 0, stdout: mockLogs.join('\n'), stderr: '' });
+  }
+  if (cmd === 'ghostgms-logs') {
+    return Promise.resolve({
+      code: 0,
+      stdout: '[2026-12-09 18:00:00] apply mode=safe disabled=36 failed=0 total=36\n[2026-12-09 18:00:00] protected GmsIntentOperationService (FCM intact)',
+      stderr: '',
+    });
   }
   if (cmd === 'clear-logs') {
     mockLogs = ['[preview] Logs cleared.'];
