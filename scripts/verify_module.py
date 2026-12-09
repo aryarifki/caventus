@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import platform
+import struct
 import subprocess
 import sys
 import tempfile
@@ -54,10 +57,15 @@ def check_rust_binary() -> None:
     assert bin_path.is_file(), f"Missing {bin_path}"
     raw = bin_path.read_bytes()
     assert raw.startswith(b"\x7fELF"), "caventus-bin is not an ELF binary"
-    res = subprocess.run([str(bin_path), "version"], capture_output=True, text=True)
-    assert res.returncode == 0, f"caventus-bin version failed: {res.stderr}"
-    assert "caventus-bin 2.0.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
-    print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, {res.stdout.strip()})")
+    e_machine = struct.unpack_from("<H", raw, 18)[0]
+    assert e_machine == 183, f"Expected EM_AARCH64 (183), got {e_machine}"
+    if platform.machine() in ("aarch64", "arm64"):
+        res = subprocess.run([str(bin_path), "version"], capture_output=True, text=True)
+        assert res.returncode == 0, f"caventus-bin version failed: {res.stderr}"
+        assert "caventus-bin 2.0.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
+        print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, {res.stdout.strip()})")
+    else:
+        print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, aarch64 ELF verified; host={platform.machine()})")
 
 
 def check_shell_syntax() -> None:
@@ -99,7 +107,7 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v2.0.0-rust"
+    assert props["version"] == "v2.0.0"
     assert props["versionCode"] == "200"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
@@ -585,7 +593,10 @@ _avc_res=$(printf '[14710.36] type=1400 audit(1:1): avc:  granted  {{ execute }}
 echo "$_avc_res" | grep -q 'avc:  denied'
 if echo "$_avc_res" | grep -q 'avc:  granted'; then exit 1; fi
 """
-        res = subprocess.run(["sh", "-c", test_script], capture_output=True, text=True)
+        test_env = os.environ.copy()
+        if platform.machine() not in ("aarch64", "arm64"):
+            test_env["CAVENTUS_NO_RUST"] = "1"
+        res = subprocess.run(["sh", "-c", test_script], capture_output=True, text=True, env=test_env)
         if res.returncode != 0:
             raise AssertionError(f"Shell unit tests failed:\nSTDOUT:{res.stdout}\nSTDERR:{res.stderr}")
 
