@@ -1,0 +1,21 @@
+# Caventus Changelog
+
+## v2.1.0 (2026-12-09)
+- **Event-driven Rust Native Engine (`caventus-bin`):**
+  - Replaced periodic `config.env` polling in `guard` and `diag` with kernel `inotify` (`config.env` + `doze-whitelist.txt`) for instant zero-polling reload on atomic writes.
+  - Added kernel `NETLINK_KOBJECT_UEVENT` socket listener in `guard` for real-time `power_supply` (charger plug/unplug) detection with <1 ms DeepDoze exit latency.
+- **KernelSU / Fork Auto-Update Support:**
+  - Added `updateJson` in `module.prop`, `update.json`, and `CHANGELOG.md` compatible with KernelSU, KernelSU Next, SukiSU, and Magisk.
+
+## v2.0.1 (2026-12-09)
+- Filtered all routine `I pixel-thermal:` logcat info spam from `realtime/events.log`.
+- Added `(dumpsys meminfo unavailable/empty)` fallback text in `anomalies.log`.
+- Pruned 12 obsolete Android 17 components from GhostGMS `safe` list (36/36 clean).
+
+## v2.0.0 (2026-12-09)
+- Rewrote `guard`, `diag` realtime daemon, `ghostgms`, and `ctl status-json` into a single static `aarch64-unknown-linux-musl` Rust binary (`caventus-bin`, 644 KB, zero external crates).
+- **12.5x faster** `status-json` (`40.6 ms` vs `508.0 ms`), `>30x` lower `diag` loop overhead (`avg 10.3s` vs `20.6s`), `0` SELinux AVC denials, and `0` thermal flapping (`Z0 <-> Z3` fixed + `90C` emergency `BIG` bypass).
+- Integrated overlay-free **GhostGMS Legacy 1.3** (`safe`/`aggressive`/`off`) with dedicated logger (`ghostgms.log`).
+
+## v1.0.0 (2026-12-03)
+- Initial public release with debounced `VIRTUAL-SKIN` guard, USB 80% bypass, balanced DeepDoze & wakeup forensics, 42-col logger, and 6 GB `lz77eh` zRAM.

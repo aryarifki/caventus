@@ -1,4 +1,5 @@
 use crate::config::CaventusConfig;
+use crate::events::KernelWatcher;
 use crate::sysfs::{
     extract_bracketed, read_batt_ma, read_batt_pct, read_gpu_mhz, read_loadavg_1m_int, read_meminfo,
     read_policy_mhz, read_psi_avg10, read_top_rss_procs, read_uptime_s, read_vmstat, read_zram_bd_count,
@@ -432,10 +433,7 @@ fn rt_collect_events(first: bool) {
                 if !hit {
                     return false;
                 }
-                if line.contains("I pixel-thermal: VIRTUAL-")
-                    || line.contains("I pixel-thermal: cellular-emergency")
-                    || line.contains("I pixel-thermal: Successfully update cdev")
-                {
+                if line.contains("I pixel-thermal:") {
                     return false;
                 }
                 true
@@ -516,12 +514,20 @@ fn rt_write_anomaly_snapshot(reason: &str, sp: &SensorPaths) {
         if read_loadavg_1m_int() >= 15 {
             s.push_str("(dumpsys meminfo skipped: load>=15)\n");
         } else if cmd_exists("timeout") {
+            let mut wrote = false;
             if let Some(out) = run_cmd_output("timeout", &["2", "dumpsys", "meminfo"]) {
-                for l in String::from_utf8_lossy(&out.stdout).lines().take(25) {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for l in text.lines().take(25) {
                     s.push_str(l);
                     s.push('\n');
+                    wrote = true;
                 }
             }
+            if !wrote {
+                s.push_str("(dumpsys meminfo unavailable/empty)\n");
+            }
+        } else {
+            s.push_str("(dumpsys meminfo unavailable/empty)\n");
         }
     }
     s.push('\n');
@@ -537,6 +543,7 @@ fn cmd_daemon_loop() -> i32 {
 
     let mut cfg = CaventusConfig::load(&config_env_file());
     let sp = SensorPaths::discover();
+    let watcher = KernelWatcher::new(&config_env_file(), None, false);
     rt_write_session_meta(&cfg);
 
     let state_dm = rtd.join(".last_dmesg_ts");
@@ -770,7 +777,13 @@ fn cmd_daemon_loop() -> i32 {
             &now_t,
             &flags,
         );
-        thread::sleep(Duration::from_secs(sleep_iv));
+        let ev = watcher.wait((sleep_iv * 1000) as i32);
+        if ev.config_changed {
+            cfg = CaventusConfig::load(&config_env_file());
+            if cfg.diag_daemon_enabled != 1 {
+                break;
+            }
+        }
     }
 
     let final_sz = dir_size_kb(&rtd);

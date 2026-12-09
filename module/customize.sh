@@ -55,7 +55,7 @@ set_perm "$MODPATH/bin/caventus-bin" 0 0 0755
 [ -d "$MODPATH/webroot" ] && set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
 
 if [ -d /data/adb/modules/deepdoze_enforcer ] && [ ! -f /data/adb/modules/deepdoze_enforcer/disable ]; then
-  ui_print "! Note: deepdoze_enforcer is enabled; Caventus v2.0.0 already"
+  ui_print "! Note: deepdoze_enforcer is enabled; Caventus v2.1.0 already"
   ui_print "  includes balanced DeepDoze + GS101 thermal guard (disable old module)."
 fi
 if [ -e /data/adb/modules/ghostgms/system/bin/logcat ] && [ ! -s /data/adb/modules/ghostgms/system/bin/logcat ]; then
@@ -64,7 +64,7 @@ if [ -e /data/adb/modules/ghostgms/system/bin/logcat ] && [ ! -s /data/adb/modul
 fi
 
 ui_print "----------------------------------------------"
-ui_print "- Installed v2.0.0 cleanly (static aarch64-musl Rust engine, overlay-free)."
+ui_print "- Installed v2.1.0 cleanly (event-driven Rust engine, overlay-free)."
 ui_print "- GS101 VIRTUAL-SKIN pure-shell thermal guard (balanced)"
 ui_print "  + Coulomb-accurate DeepDoze (delta wakeup forensics, schema v7)."
 ui_print "- Built-in overlay-free GhostGMS Legacy 1.3 + dedicated logger"

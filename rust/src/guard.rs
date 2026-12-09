@@ -1,4 +1,5 @@
 use crate::config::CaventusConfig;
+use crate::events::{EventMask, KernelWatcher};
 use crate::sysfs::{read_batt_ma, read_batt_pct, read_batt_uah, read_wakeup_sources_map, SensorPaths};
 use crate::util::{
     append_line, cmd_exists, env_or, is_pid_alive, kill_pid, now_epoch, now_hms, now_ymd_hms,
@@ -794,7 +795,6 @@ fn cmd_loop() -> i32 {
     let mut cyc_ma_cnt: u64 = 0;
     let mut cyc_ma_avg: u64 = 0;
     let mut last_refire_epoch: i64 = 0;
-    let mut last_cfg_epoch: i64 = 0;
     let mut last_heal_epoch: i64 = now_epoch();
     let mut last_status_epoch: i64 = 0;
     let mut last_status_sig = String::new();
@@ -813,18 +813,29 @@ fn cmd_loop() -> i32 {
 
     let poll_s: u64 = env_or("CAVENTUS_GUARD_POLL_SEC", "2").parse().unwrap_or(2).max(1);
     let doze_poll_s: u64 = env_or("CAVENTUS_GUARD_DOZE_POLL_SEC", "30").parse().unwrap_or(30).max(1);
+    let watcher = KernelWatcher::new(&config_env_file(), Some(&whitelist_file()), true);
+    let mut pending_ev = EventMask::default();
 
     loop {
         let now_ep = now_epoch();
         let now_t = now_hms();
 
-        if doze_state != DozeState::Deep && (now_ep - last_cfg_epoch) >= 15 {
-            last_cfg_epoch = now_ep;
+        if pending_ev.config_changed {
             cfg = CaventusConfig::load(&config_env_file());
+            rt_event(&format!(
+                "[config_reloaded] thermal={} doze={} grace={}s skip_chg={}",
+                cfg.thermal_profile, cfg.deepdoze_mode, cfg.deepdoze_grace_sec, cfg.deepdoze_skip_charging
+            ));
             if cfg.thermal_profile == "off" && cfg.deepdoze_mode == "off" {
                 last_evt = "guard_disabled".to_string();
                 break;
             }
+        }
+        if pending_ev.whitelist_changed {
+            rt_event("[whitelist_reloaded] doze-whitelist.txt updated");
+        }
+        if pending_ev.power_changed {
+            rt_event("[power_uevent] kernel power_supply state changed");
         }
 
         let raw_scr = detect_screen_state(&sp);
@@ -1061,7 +1072,7 @@ fn cmd_loop() -> i32 {
         } else {
             poll_s
         };
-        thread::sleep(Duration::from_secs(sleep_sec));
+        pending_ev = watcher.wait((sleep_sec * 1000) as i32);
     }
 
     if doze_state == DozeState::Deep || doze_state_dir().join("touched.pkgs").exists() {

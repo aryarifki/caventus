@@ -1,6 +1,7 @@
 mod config;
 mod ctl;
 mod diag;
+mod events;
 mod ghostgms;
 mod guard;
 mod sysfs;
@@ -73,9 +74,25 @@ mod tests {
 
     #[test]
     fn test_ghostgms_excludes_core_ipc() {
-        assert_eq!(SAFE_COMPONENTS.len(), 48);
+        assert_eq!(SAFE_COMPONENTS.len(), 36);
         assert_eq!(AGG_EXTRA_COMPONENTS.len(), 106);
         let all = components_for_mode("aggressive").unwrap();
         assert!(!all.iter().any(|c| c.contains("GmsIntentOperationService")));
+    }
+
+    #[test]
+    fn test_inotify_atomic_config_reload() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("caventus_ino_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.env");
+        let tmp = dir.join("config.env.tmp");
+        let watcher = super::events::KernelWatcher::new(&cfg, None, false);
+        std::fs::write(&tmp, "THERMAL_PROFILE=cool\n").unwrap();
+        std::fs::rename(&tmp, &cfg).unwrap();
+        let ev = watcher.wait(500);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ev.config_changed, "expected inotify config_changed=true after atomic rename");
     }
 }

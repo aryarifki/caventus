@@ -62,7 +62,7 @@ def check_rust_binary() -> None:
     if platform.machine() in ("aarch64", "arm64"):
         res = subprocess.run([str(bin_path), "version"], capture_output=True, text=True)
         assert res.returncode == 0, f"caventus-bin version failed: {res.stderr}"
-        assert "caventus-bin 2.0.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
+        assert "caventus-bin 2.1.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, {res.stdout.strip()})")
     else:
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, aarch64 ELF verified; host={platform.machine()})")
@@ -107,10 +107,24 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v2.0.0"
-    assert props["versionCode"] == "200"
+    assert props["version"] == "v2.1.0"
+    assert props["versionCode"] == "210"
+    assert props.get("updateJson") == "https://raw.githubusercontent.com/aryarifki/caventus/main/update.json", f"Invalid updateJson: {props.get('updateJson')!r}"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
+
+
+def check_update_json(version: str) -> None:
+    upd_path = ROOT / "update.json"
+    chg_path = ROOT / "CHANGELOG.md"
+    assert upd_path.is_file(), "Missing update.json"
+    assert chg_path.is_file(), "Missing CHANGELOG.md"
+    data = json.loads(upd_path.read_text(encoding="utf-8"))
+    assert data.get("version") == version, f"update.json version mismatch: {data.get('version')!r}"
+    assert data.get("versionCode") == 210, f"update.json versionCode mismatch: {data.get('versionCode')!r}"
+    assert data.get("zipUrl") == f"https://github.com/aryarifki/caventus/releases/download/{version}/caventus-oriole-{version}.zip"
+    assert data.get("changelog") == "https://raw.githubusercontent.com/aryarifki/caventus/main/CHANGELOG.md"
+    print(f"PASS: update.json & CHANGELOG.md ({version}, versionCode=210)")
 
 
 def check_system_prop() -> None:
@@ -672,6 +686,7 @@ def main() -> int:
     check_js_syntax()
     check_rust_binary()
     version = check_module_prop()
+    check_update_json(version)
     check_system_prop()
     check_shell_unit_tests()
     check_zip_artifact(version)

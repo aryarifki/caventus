@@ -1384,7 +1384,7 @@ rt_collect_events() {
     _last_lc=$(cat "$RT_STATE_LC" 2>/dev/null || true)
     _lc_filt="$RT_DIR/.lcf.$$"
     grep -iE 'odrefresh|dex2oat|artd|lowmemorykiller|lmkd|Kill |mmd|zram|Displayed |ANR in|Slow operation|thermal|powerhal|Choreographer|Skipped [0-9]+ frames' "$_lc_tmp" 2>/dev/null | \
-      grep -vE 'I pixel-thermal: (VIRTUAL-|cellular-emergency|Successfully update cdev)' | \
+      grep -vE 'I[[:space:]]+pixel-thermal:' | \
       awk -v prev="$_last_lc" -v statef="$RT_STATE_LC" '
         { lines[++n] = $0 }
         END {

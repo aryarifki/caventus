@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import re
 import zipfile
@@ -59,6 +60,17 @@ def build_zip() -> tuple[Path, Path]:
 
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     sha_path.write_text(f"{digest}  {zip_path.name}\n", encoding="utf-8")
+
+    vc_str = props.get("versionCode", "0")
+    vc_int = int(vc_str) if vc_str.isdigit() else 0
+    update_meta = {
+        "version": version,
+        "versionCode": vc_int,
+        "zipUrl": f"https://github.com/aryarifki/caventus/releases/download/{version}/caventus-oriole-{version}.zip",
+        "changelog": "https://raw.githubusercontent.com/aryarifki/caventus/main/CHANGELOG.md",
+    }
+    (ROOT / "update.json").write_text(json.dumps(update_meta, indent=2) + "\n", encoding="utf-8")
+
     print(f"Built {zip_path.relative_to(ROOT)} ({zip_path.stat().st_size} bytes)")
     print(f"SHA256: {digest}")
     return zip_path, sha_path
