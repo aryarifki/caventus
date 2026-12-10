@@ -1,3 +1,13 @@
+<p align="center">
+  <img src="assets/banner.png" alt="Caventus — Pixel 6 KernelSU RAM Optimizer" width="100%" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Device-Pixel%206%20(oriole)-7CA982?style=flat-square&logo=android&logoColor=white" alt="Device: Pixel 6 (oriole)" />
+  <img src="https://img.shields.io/badge/Core-Rust%20%2B%20KernelSU-121417?style=flat-square&logo=rust&logoColor=white" alt="Core: Rust + KernelSU" />
+  <img src="https://img.shields.io/github/license/aryarifki/caventus?style=flat-square" alt="License" />
+</p>
+
 # Caventus — Pixel 6 (`oriole`) KernelSU RAM Optimizer + Material 3 Expressive WebUI
 
 Modul **KernelSU** (*overlay-free*, tanpa modifikasi `/system` atau `/vendor`) yang dioptimalkan khusus untuk **Google Pixel 6 (`oriole` / Tensor GS101, 8 GB RAM)**, dilengkapi **KernelSU WebUI** bergaya **Material 3 Expressive** (terinspirasi dari [`dpejoh/specter`](https://github.com/dpejoh/specter)), **GS101 VIRTUAL-SKIN Dynamic Thermal Guard**, **Balanced Smart DeepDoze**, **Always-On 42-Column Realtime Forensic Logger**, serta **ART `speed-profile` recompile (`-f`)**.
