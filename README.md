@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Caventus — Pixel 6 KernelSU RAM Optimizer" width="100%" />
+  <img src="assets/banner.webp" alt="Caventus — Pixel 6 KernelSU RAM Optimizer" width="100%" />
 </p>
 
 <p align="center">
