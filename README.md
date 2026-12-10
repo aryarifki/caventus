@@ -14,6 +14,14 @@ Modul **KernelSU** (*overlay-free*, tanpa modifikasi `/system` atau `/vendor`) y
 
 ---
 
+## Table of Contents
+
+- [Rilis Resmi `v1.0.0` (`versionCode=160`)](#rilis-resmi-v100-versioncode160)
+- [Profil Default Otomatis `v1.0.0` (*Oriole Safe & Cool*)](#profil-default-otomatis-v100-oriole-safe--cool)
+- [Cara Mengambil & Mengirim Log Diagnostik Lengkap](#cara-mengambil--mengirim-log-diagnostik-lengkap)
+- [Pemulihan Tanpa PC (*KernelSU Safe Mode*)](#pemulihan-tanpa-pc-kernelsu-safe-mode)
+- [Build & Verifikasi Lokal](#build--verifikasi-lokal)
+
 ## Rilis Resmi `v1.0.0` (`versionCode=160`)
 
 1. **GS101 VIRTUAL-SKIN Dynamic Thermal Guard (`caventus-guard.sh`):**
@@ -69,3 +77,13 @@ Jika terjadi kendala boot: tahan tombol **Power ±10–15 detik** hingga restart
 python3 scripts/build_zip.py
 python3 scripts/verify_module.py
 ```
+
+---
+
+## License
+
+Licensed under MIT License. See [LICENSE](LICENSE) for full terms.
+
+---
+
+<p align="center">Maintained by <a href="https://github.com/aryarifki">Arya Rifki</a> · <a href="https://avenia.my.id">avenia.my.id</a></p>
