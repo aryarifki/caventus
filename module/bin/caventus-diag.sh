@@ -1098,7 +1098,7 @@ rt_is_running() {
   if [ -r "/proc/$_rpid/cmdline" ]; then
     _cmd=$(tr '\000' ' ' < "/proc/$_rpid/cmdline" 2>/dev/null || true)
     case "$_cmd" in
-      *caventus-diag*) return 0 ;;
+      *caventus-diag*|*caventus-bin*diag*) return 0 ;;
       *) return 1 ;;
     esac
   fi

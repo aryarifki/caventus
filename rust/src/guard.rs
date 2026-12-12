@@ -2,8 +2,8 @@ use crate::config::CaventusConfig;
 use crate::events::{EventMask, KernelWatcher};
 use crate::sysfs::{read_batt_ma, read_batt_pct, read_batt_uah, read_wakeup_sources_map, SensorPaths};
 use crate::util::{
-    append_line, cmd_exists, env_or, is_pid_alive, kill_pid, now_epoch, now_hms, now_ymd_hms,
-    read_trimmed, run_cmd_output, run_cmd_quiet, set_daemon_oom_adj, to_deci,
+    append_line, cmd_exists, env_or, is_pid_alive, is_pid_matching, kill_pid, now_epoch, now_hms,
+    now_ymd_hms, read_trimmed, run_cmd_output, run_cmd_quiet, set_daemon_oom_adj, to_deci,
     valid_pkg_name, write_atomic,
 };
 use std::collections::{HashMap, HashSet};
@@ -760,7 +760,7 @@ fn read_status_kv(key: &str, default: &str) -> String {
 
 fn guard_is_running() -> Option<u32> {
     let pid = read_trimmed(&guard_pid_file())?.parse::<u32>().ok()?;
-    if is_pid_alive(pid) {
+    if is_pid_matching(pid, &["caventus-bin guard", "caventus-guard"]) {
         Some(pid)
     } else {
         None
@@ -815,6 +815,7 @@ fn cmd_loop() -> i32 {
     let doze_poll_s: u64 = env_or("CAVENTUS_GUARD_DOZE_POLL_SEC", "30").parse().unwrap_or(30).max(1);
     let watcher = KernelWatcher::new(&config_env_file(), Some(&whitelist_file()), true);
     let mut pending_ev = EventMask::default();
+    let mut prev_chg = is_charging();
 
     loop {
         let now_ep = now_epoch();
@@ -834,12 +835,17 @@ fn cmd_loop() -> i32 {
         if pending_ev.whitelist_changed {
             rt_event("[whitelist_reloaded] doze-whitelist.txt updated");
         }
-        if pending_ev.power_changed {
-            rt_event("[power_uevent] kernel power_supply state changed");
-        }
 
         let raw_scr = detect_screen_state(&sp);
         let chg = is_charging();
+        if chg != prev_chg {
+            rt_event(&format!(
+                "[power_uevent] charging={}->{}",
+                if prev_chg { 1 } else { 0 },
+                if chg { 1 } else { 0 }
+            ));
+            prev_chg = chg;
+        }
         let scr_label = match (chg, raw_scr) {
             (true, "on") => "chg",
             (true, "off") => "chg_off",
@@ -1072,7 +1078,20 @@ fn cmd_loop() -> i32 {
         } else {
             poll_s
         };
-        pending_ev = watcher.wait((sleep_sec * 1000) as i32);
+        let deadline = std::time::Instant::now() + Duration::from_secs(sleep_sec);
+        loop {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                pending_ev = EventMask::default();
+                break;
+            }
+            let rem_ms = (deadline - now).as_millis().min(i32::MAX as u128) as i32;
+            let ev = watcher.wait(rem_ms.max(1));
+            if ev.config_changed || ev.whitelist_changed || (ev.power_changed && is_charging() != prev_chg) {
+                pending_ev = ev;
+                break;
+            }
+        }
     }
 
     if doze_state == DozeState::Deep || doze_state_dir().join("touched.pkgs").exists() {

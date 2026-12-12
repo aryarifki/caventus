@@ -1,5 +1,9 @@
 # Caventus Changelog
 
+## v2.1.2 (2026-12-12)
+- **Fix Stale PID Collision After Reboot:** Both `diag` and `guard` (`caventus-bin` + shell fallbacks) now validate `/proc/<pid>/cmdline` before treating a PID file as active, preventing `diag` from failing to start after reboot when an unrelated Android process reuses the old PID.
+- **Eliminate `[power_uevent]` Log Spam:** `guard` now logs `[power_uevent]` and wakes up early only on actual charging state transitions (`0->1` / `1->0`), ignoring periodic fuel-gauge `power_supply` uevents.
+
 ## v2.1.1 (2026-12-09)
 - **WebUI Version Sync & Streamlined UI:**
   - Fixed hardcoded `v1.0.1-ci` label in Settings; WebUI now reads dynamic module `version` directly from `status-json` (`module.prop`).

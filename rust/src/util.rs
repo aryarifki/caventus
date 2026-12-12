@@ -245,6 +245,27 @@ pub fn is_pid_alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{}", pid)).exists()
 }
 
+pub fn is_pid_matching(pid: u32, must_contain_any: &[&str]) -> bool {
+    if !is_pid_alive(pid) {
+        return false;
+    }
+    if must_contain_any.is_empty() {
+        return true;
+    }
+    if let Ok(raw) = fs::read(format!("/proc/{}/cmdline", pid)) {
+        if !raw.is_empty() {
+            let cmd = String::from_utf8_lossy(
+                &raw.iter().map(|&b| if b == 0 { b' ' } else { b }).collect::<Vec<u8>>(),
+            )
+            .into_owned();
+            return must_contain_any.iter().any(|pat| {
+                pat.split_whitespace().all(|tok| cmd.contains(tok))
+            });
+        }
+    }
+    true
+}
+
 pub fn kill_pid(pid: u32, force: bool) {
     if pid == 0 {
         return;

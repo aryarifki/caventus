@@ -62,7 +62,7 @@ def check_rust_binary() -> None:
     if platform.machine() in ("aarch64", "arm64"):
         res = subprocess.run([str(bin_path), "version"], capture_output=True, text=True)
         assert res.returncode == 0, f"caventus-bin version failed: {res.stderr}"
-        assert "caventus-bin 2.1.1" in res.stdout, f"Unexpected version: {res.stdout!r}"
+        assert "caventus-bin 2.1.2" in res.stdout, f"Unexpected version: {res.stdout!r}"
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, {res.stdout.strip()})")
     else:
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, aarch64 ELF verified; host={platform.machine()})")
@@ -107,8 +107,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v2.1.1"
-    assert props["versionCode"] == "211"
+    assert props["version"] == "v2.1.2"
+    assert props["versionCode"] == "212"
     assert props.get("updateJson") == "https://raw.githubusercontent.com/aryarifki/caventus/main/update.json", f"Invalid updateJson: {props.get('updateJson')!r}"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
@@ -121,10 +121,10 @@ def check_update_json(version: str) -> None:
     assert chg_path.is_file(), "Missing CHANGELOG.md"
     data = json.loads(upd_path.read_text(encoding="utf-8"))
     assert data.get("version") == version, f"update.json version mismatch: {data.get('version')!r}"
-    assert data.get("versionCode") == 211, f"update.json versionCode mismatch: {data.get('versionCode')!r}"
+    assert data.get("versionCode") == 212, f"update.json versionCode mismatch: {data.get('versionCode')!r}"
     assert data.get("zipUrl") == f"https://github.com/aryarifki/caventus/releases/download/{version}/caventus-oriole-{version}.zip"
     assert data.get("changelog") == "https://raw.githubusercontent.com/aryarifki/caventus/main/CHANGELOG.md"
-    print(f"PASS: update.json & CHANGELOG.md ({version}, versionCode=211)")
+    print(f"PASS: update.json & CHANGELOG.md ({version}, versionCode=212)")
 
 
 def check_system_prop() -> None:
@@ -561,11 +561,18 @@ grep -q '^\\[ghostgms.state\\]$' "$_gg_diag_file"
 grep -q '^\\[ghostgms.log (last 60 lines)\\]$' "$_gg_diag_file"
 grep -q 'APPLIED mode=safe' "$_gg_diag_file"
 
-# 8. Sandbox Realtime Logger Daemon lifecycle, 42-col migration, dmesg reboot reset & multi-hour export tests
+# 8. Sandbox Realtime Logger Daemon lifecycle, stale-PID guard, 42-col migration, dmesg reboot reset & multi-hour export tests
 mkdir -p "{sb}/realtime"
 printf 'ts\\told_col\\n' > "{sb}/realtime/metrics.tsv"
 printf '999999.000000\n' > "{sb}/realtime/.last_dmesg_ts"
-sh "{ctl}" diag-daemon-start | grep -qE '^(STARTED|ALREADY_RUNNING) pid=[0-9]+$'
+sleep 15 >/dev/null 2>&1 &
+_fake_pid=$!
+sh "{ctl}" guard-stop >/dev/null 2>&1 || true
+echo "$_fake_pid" > "{sb}/guard.pid"
+sh "{ctl}" guard-start | grep -q '^STARTED pid=[0-9]'
+echo "$_fake_pid" > "{sb}/diag-daemon.pid"
+sh "{ctl}" diag-daemon-start | grep -q '^STARTED pid=[0-9]'
+kill "$_fake_pid" >/dev/null 2>&1 || true
 _dw=0
 while [ "$(awk '!/^(ts|#|$)/ {{c++}} END{{print c+0}}' "{sb}/realtime/metrics.tsv" 2>/dev/null)" -lt 1 ] && [ "$_dw" -lt 10 ]; do
   sleep 0.5

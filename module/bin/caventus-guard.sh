@@ -163,7 +163,7 @@ guard_is_running() {
   if [ -r "/proc/$_gpid/cmdline" ]; then
     _cmd=$(tr '\000' ' ' < "/proc/$_gpid/cmdline" 2>/dev/null || true)
     case "$_cmd" in
-      *caventus-guard*) return 0 ;;
+      *caventus-guard*|*caventus-bin*guard*) return 0 ;;
       *) return 1 ;;
     esac
   fi

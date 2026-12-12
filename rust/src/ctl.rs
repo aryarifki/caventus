@@ -3,7 +3,7 @@ use crate::diag::diag_daemon_status_line;
 use crate::ghostgms::ghostgms_status_line;
 use crate::guard::guard_status_line;
 use crate::sysfs::{extract_bracketed, read_meminfo, read_zram_mm_stat};
-use crate::util::{env_or, is_pid_alive, json_escape, moddir, read_first_line, read_trimmed, run_cmd_output};
+use crate::util::{env_or, is_pid_matching, json_escape, moddir, read_first_line, read_trimmed, run_cmd_output};
 use std::path::{Path, PathBuf};
 
 fn getprop(key: &str) -> String {
@@ -12,10 +12,10 @@ fn getprop(key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn pid_running(path: &Path) -> bool {
+fn pid_running(path: &Path, needles: &[&str]) -> bool {
     read_trimmed(path)
         .and_then(|s| s.parse::<u32>().ok())
-        .map(is_pid_alive)
+        .map(|pid| is_pid_matching(pid, needles))
         .unwrap_or(false)
 }
 
@@ -113,8 +113,14 @@ fn cmd_status_json() -> i32 {
     let a_img = getprop("dalvik.vm.image-dex2oat-filter");
     let a_mad = getprop("dalvik.vm.madvise.odexfile.size");
 
-    let recomp_run = pid_running(Path::new(&env_or("CAVENTUS_LOCK_FILE", "/data/adb/caventus/recompile.lock")));
-    let wd_run = pid_running(Path::new(&env_or("CAVENTUS_WATCHDOG_PID_FILE", "/data/adb/caventus/watchdog.pid")));
+    let recomp_run = pid_running(
+        Path::new(&env_or("CAVENTUS_LOCK_FILE", "/data/adb/caventus/recompile.lock")),
+        &["caventus"],
+    );
+    let wd_run = pid_running(
+        Path::new(&env_or("CAVENTUS_WATCHDOG_PID_FILE", "/data/adb/caventus/watchdog.pid")),
+        &["caventus"],
+    );
 
     let dd_raw = diag_daemon_status_line();
     let dd: Vec<&str> = dd_raw.split('|').collect();

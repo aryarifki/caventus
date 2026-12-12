@@ -5,7 +5,7 @@ const EXEC_TIMEOUT_MS = 30000;
 const SPAWN_TIMEOUT_MS = 600000;
 
 let mockState = {
-  version: 'v2.1.1',
+  version: 'v2.1.2',
   device: 'oriole',
   android: '17',
   build: 'CP3A.261005.002.A1',

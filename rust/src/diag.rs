@@ -6,9 +6,9 @@ use crate::sysfs::{
     read_zram_mm_stat, SensorPaths,
 };
 use crate::util::{
-    append_line, cmd_exists, dir_size_kb, env_or, file_size_bytes, is_pid_alive, kill_pid, moddir,
-    now_epoch, now_hms, now_ymd_hms, read_first_line, read_trimmed, run_cmd_output, set_daemon_oom_adj,
-    write_atomic,
+    append_line, cmd_exists, dir_size_kb, env_or, file_size_bytes, is_pid_alive, is_pid_matching,
+    kill_pid, moddir, now_epoch, now_hms, now_ymd_hms, read_first_line, read_trimmed, run_cmd_output,
+    set_daemon_oom_adj, write_atomic,
 };
 use std::collections::HashMap;
 use std::env;
@@ -55,7 +55,7 @@ fn whitelist_file() -> PathBuf {
 
 fn rt_is_running() -> Option<u32> {
     let pid = read_trimmed(&rt_pid_file())?.parse::<u32>().ok()?;
-    if is_pid_alive(pid) {
+    if is_pid_matching(pid, &["caventus-bin diag", "caventus-diag"]) {
         Some(pid)
     } else {
         None
