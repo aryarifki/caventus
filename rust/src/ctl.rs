@@ -2,7 +2,7 @@ use crate::config::CaventusConfig;
 use crate::diag::diag_daemon_status_line;
 use crate::ghostgms::ghostgms_status_line;
 use crate::guard::guard_status_line;
-use crate::sysfs::{extract_bracketed, read_meminfo, read_zram_mm_stat};
+use crate::sysfs::{extract_bracketed, read_meminfo, read_top_swap_procs, read_zram_mm_stat};
 use crate::util::{env_or, is_pid_matching, json_escape, moddir, read_first_line, read_trimmed, run_cmd_output};
 use std::path::{Path, PathBuf};
 
@@ -155,6 +155,15 @@ fn cmd_status_json() -> i32 {
     let gd_p6l: u64 = gd.get(17).and_then(|s| s.parse().ok()).unwrap_or(2507);
     let gd_gpul: u64 = gd.get(18).and_then(|s| s.parse().ok()).unwrap_or(848);
     let gd_le = gd.get(19).copied().unwrap_or("-");
+    let gd_ltw = gd.get(20).copied().unwrap_or("");
+    let gd_lsok: u64 = gd.get(21).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let gd_lsfl: u64 = gd.get(22).and_then(|s| s.parse().ok()).unwrap_or(0);
+
+    let top_swap_app = read_top_swap_procs(1)
+        .into_iter()
+        .next()
+        .map(|(sw_kb, _, _, nm)| format!("{} ({} MB)", nm, sw_kb / 1024))
+        .unwrap_or_default();
 
     let gg_raw = ghostgms_status_line();
     let gg: Vec<&str> = gg_raw.split('|').collect();
@@ -170,7 +179,7 @@ fn cmd_status_json() -> i32 {
     println!(
         "{{\"version\":\"{}\",\"device\":\"{}\",\"android\":\"{}\",\"build\":\"{}\",\"kernel\":\"{}\",\"uptime\":\"{}\",\
         \"ram\":{{\"total_kb\":{},\"free_kb\":{},\"available_kb\":{},\"cached_kb\":{},\"swap_total_kb\":{},\"swap_free_kb\":{},\"swap_used_kb\":{}}},\
-        \"zram\":{{\"disksize_bytes\":{},\"active_algo\":\"{}\",\"avail_algos\":\"{}\",\"backing_dev\":\"{}\",\"orig_data_bytes\":{},\"compr_data_bytes\":{},\"mem_used_bytes\":{}}},\
+        \"zram\":{{\"disksize_bytes\":{},\"active_algo\":\"{}\",\"avail_algos\":\"{}\",\"backing_dev\":\"{}\",\"orig_data_bytes\":{},\"compr_data_bytes\":{},\"mem_used_bytes\":{},\"top_swap_app\":\"{}\"}},\
         \"vm\":{{\"swappiness\":\"{}\",\"vfs_cache_pressure\":\"{}\",\"watermark_scale_factor\":\"{}\",\"dirty_background_ratio\":\"{}\",\"dirty_ratio\":\"{}\",\"page_cluster\":\"{}\",\"mglru_enabled\":\"{}\",\"mglru_min_ttl_ms\":\"{}\"}},\
         \"thp\":{{\"enabled\":\"{}\",\"shmem_enabled\":\"{}\"}},\
         \"sched\":{{\"profile\":\"{}\",\"latency_ns\":\"{}\",\"adpf_rampup\":\"{}\",\"ta_uclamp_min\":\"{}\",\"bg_uclamp_max\":\"{}\"}},\
@@ -182,12 +191,12 @@ fn cmd_status_json() -> i32 {
         \"art\":{{\"dex2oat_filter\":\"{}\",\"image_filter\":\"{}\",\"madvise_odex_bytes\":\"{}\"}},\
         \"recompile_running\":{},\"watchdog_running\":{},\
         \"diag_daemon\":{{\"running\":{},\"pid\":{},\"samples\":{},\"anomalies\":{},\"size_kb\":{},\"interval_s\":{},\"last_ts\":\"{}\",\"last_flags\":\"{}\"}},\
-        \"guard\":{{\"running\":{},\"pid\":{},\"thermal_profile\":\"{}\",\"doze_mode\":\"{}\",\"screen\":\"{}\",\"thermal_zone\":\"{}\",\"doze_state\":\"{}\",\"vskin_c\":\"{}\",\"quiet_c\":\"{}\",\"batt_ma\":\"{}\",\"batt_pct\":\"{}\",\"standby_ma_avg\":\"{}\",\"standby_ma_min\":\"{}\",\"standby_ma_max\":\"{}\",\"doze_cycles\":{},\"restricted_cnt\":{},\"bg_uclamp\":{},\"p6_lim_mhz\":{},\"gpu_max_mhz\":{},\"last_event\":\"{}\"}},\
+        \"guard\":{{\"running\":{},\"pid\":{},\"thermal_profile\":\"{}\",\"doze_mode\":\"{}\",\"screen\":\"{}\",\"thermal_zone\":\"{}\",\"doze_state\":\"{}\",\"vskin_c\":\"{}\",\"quiet_c\":\"{}\",\"batt_ma\":\"{}\",\"batt_pct\":\"{}\",\"standby_ma_avg\":\"{}\",\"standby_ma_min\":\"{}\",\"standby_ma_max\":\"{}\",\"doze_cycles\":{},\"restricted_cnt\":{},\"bg_uclamp\":{},\"p6_lim_mhz\":{},\"gpu_max_mhz\":{},\"last_event\":\"{}\",\"last_top_wake\":\"{}\",\"last_susp_ok\":{},\"last_susp_fail\":{}}},\
         \"ghostgms\":{{\"mode\":\"{}\",\"disabled_cnt\":{},\"failed_cnt\":{},\"total_cnt\":{},\"applied_ts\":\"{}\",\"last_action\":\"{}\"}},\
-        \"config\":{{\"CONFIG_SCHEMA_VERSION\":{},\"ZRAM_SIZE_MB\":{},\"ZRAM_ALGO\":\"{}\",\"MMD_ZRAM_SYNC\":{},\"ZRAM_RUNTIME_RESIZE\":{},\"SWAPOFF_HEADROOM_PCT\":{},\"VM_SWAPPINESS\":{},\"VM_VFS_CACHE_PRESSURE\":{},\"VM_WATERMARK_SCALE_FACTOR\":{},\"VM_DIRTY_BACKGROUND_RATIO\":{},\"VM_DIRTY_RATIO\":{},\"VM_PAGE_CLUSTER\":{},\"VM_STAT_INTERVAL\":{},\"MGLRU_ENABLED\":{},\"MGLRU_MIN_TTL_MS\":{},\"THP_MODE\":\"{}\",\"SCHED_PROFILE\":\"{}\",\"CPU_RATE_PROFILE\":\"{}\",\"IO_SCHEDULER\":\"{}\",\"IO_READ_AHEAD_KB\":{},\"IO_NR_REQUESTS\":{},\"GPU_POWER_POLICY\":\"{}\",\"GPU_DVFS_PERIOD_MS\":{},\"SF_TUNING_MODE\":\"{}\",\"WATCHDOG_ENABLED\":{},\"THERMAL_PROFILE\":\"{}\",\"DEEPDOZE_MODE\":\"{}\",\"DEEPDOZE_GRACE_SEC\":{},\"DEEPDOZE_SKIP_CHARGING\":{},\"DISABLE_TRACING\":{},\"GHOSTGMS_MODE\":\"{}\",\"ART_DEX2OAT_FILTER\":\"{}\",\"ART_MADVISE_MB\":{},\"ART_BOOT_PROPS\":{},\"LMKD_USE_PSI\":\"{}\",\"LMKD_PSI_PARTIAL_MS\":{},\"LMKD_PSI_COMPLETE_MS\":{},\"LMKD_THRASHING_LIMIT\":{},\"LMKD_THRASHING_DECAY\":{},\"LMKD_SWAP_FREE_LOW_PCT\":{},\"LMKD_SWAP_UTIL_MAX\":{},\"LMKD_KILL_HEAVIEST\":\"{}\",\"LMKD_KILL_TIMEOUT_MS\":{},\"LMKD_DOWNGRADE_PRESSURE\":{},\"AUTO_BOOT_DIAG\":{},\"DIAG_DAEMON_ENABLED\":{},\"DIAG_DAEMON_INTERVAL_SEC\":{},\"DIAG_DAEMON_MAX_MB\":{},\"ACTION_MODE\":\"{}\",\"RECOMPILE_SCOPE\":\"{}\"}}}}",
+        \"config\":{{\"CONFIG_SCHEMA_VERSION\":{},\"ZRAM_SIZE_MB\":{},\"ZRAM_ALGO\":\"{}\",\"MMD_ZRAM_SYNC\":{},\"ZRAM_RUNTIME_RESIZE\":{},\"SWAPOFF_HEADROOM_PCT\":{},\"VM_SWAPPINESS\":{},\"VM_VFS_CACHE_PRESSURE\":{},\"VM_WATERMARK_SCALE_FACTOR\":{},\"VM_DIRTY_BACKGROUND_RATIO\":{},\"VM_DIRTY_RATIO\":{},\"VM_PAGE_CLUSTER\":{},\"VM_STAT_INTERVAL\":{},\"MGLRU_ENABLED\":{},\"MGLRU_MIN_TTL_MS\":{},\"THP_MODE\":\"{}\",\"SCHED_PROFILE\":\"{}\",\"CPU_RATE_PROFILE\":\"{}\",\"IO_SCHEDULER\":\"{}\",\"IO_READ_AHEAD_KB\":{},\"IO_NR_REQUESTS\":{},\"GPU_POWER_POLICY\":\"{}\",\"GPU_DVFS_PERIOD_MS\":{},\"SF_TUNING_MODE\":\"{}\",\"WATCHDOG_ENABLED\":{},\"THERMAL_PROFILE\":\"{}\",\"DEEPDOZE_MODE\":\"{}\",\"DEEPDOZE_GRACE_SEC\":{},\"DEEPDOZE_SKIP_CHARGING\":{},\"DISABLE_TRACING\":{},\"GHOSTGMS_MODE\":\"{}\",\"ZRAM_AUTO_COMPACT\":{},\"CHARGING_THERMAL_GUARD\":{},\"ART_DEX2OAT_FILTER\":\"{}\",\"ART_MADVISE_MB\":{},\"ART_BOOT_PROPS\":{},\"LMKD_USE_PSI\":\"{}\",\"LMKD_PSI_PARTIAL_MS\":{},\"LMKD_PSI_COMPLETE_MS\":{},\"LMKD_THRASHING_LIMIT\":{},\"LMKD_THRASHING_DECAY\":{},\"LMKD_SWAP_FREE_LOW_PCT\":{},\"LMKD_SWAP_UTIL_MAX\":{},\"LMKD_KILL_HEAVIEST\":\"{}\",\"LMKD_KILL_TIMEOUT_MS\":{},\"LMKD_DOWNGRADE_PRESSURE\":{},\"AUTO_BOOT_DIAG\":{},\"DIAG_DAEMON_ENABLED\":{},\"DIAG_DAEMON_INTERVAL_SEC\":{},\"DIAG_DAEMON_MAX_MB\":{},\"ACTION_MODE\":\"{}\",\"RECOMPILE_SCOPE\":\"{}\"}}}}",
         json_escape(&mod_ver), json_escape(&dev), json_escape(&and), json_escape(&bld), json_escape(&kern), json_escape(&up),
         mi.total_kb, mi.free_kb, mi.avail_kb, mi.cached_kb, mi.swap_total_kb, mi.swap_free_kb, mi.swap_used_kb(),
-        zsize, json_escape(&zactive), json_escape(&zalgos), json_escape(&zbdev), zorig, zcompr, zmem,
+        zsize, json_escape(&zactive), json_escape(&zalgos), json_escape(&zbdev), zorig, zcompr, zmem, json_escape(&top_swap_app),
         json_escape(&v_swap), json_escape(&v_vfs), json_escape(&v_wm), json_escape(&v_dbr), json_escape(&v_dr), json_escape(&v_pc), json_escape(&mglru_en), json_escape(&mglru_ttl),
         json_escape(&thp_en), json_escape(&thp_shmem),
         json_escape(&cfg.sched_profile), json_escape(&vs_lat), json_escape(&vs_ramp), json_escape(&vs_ta_min), json_escape(&vs_bg_max),
@@ -199,13 +208,13 @@ fn cmd_status_json() -> i32 {
         json_escape(&a_flt), json_escape(&a_img), json_escape(&a_mad),
         recomp_run, wd_run,
         dd_run, dd_pid, dd_samples, dd_anom, dd_sz, dd_iv, json_escape(dd_ts), json_escape(dd_flags),
-        gd_run, gd_pid, json_escape(gd_tp), json_escape(gd_dm), json_escape(gd_scr), json_escape(gd_tz), json_escape(gd_ds), json_escape(gd_vsk), json_escape(gd_qc), json_escape(gd_bma), json_escape(gd_bpct), json_escape(gd_savg), json_escape(gd_smin), json_escape(gd_smax), gd_dcyc, gd_rcnt, gd_bgu, gd_p6l, gd_gpul, json_escape(gd_le),
+        gd_run, gd_pid, json_escape(gd_tp), json_escape(gd_dm), json_escape(gd_scr), json_escape(gd_tz), json_escape(gd_ds), json_escape(gd_vsk), json_escape(gd_qc), json_escape(gd_bma), json_escape(gd_bpct), json_escape(gd_savg), json_escape(gd_smin), json_escape(gd_smax), gd_dcyc, gd_rcnt, gd_bgu, gd_p6l, gd_gpul, json_escape(gd_le), json_escape(gd_ltw), gd_lsok, gd_lsfl,
         json_escape(gg_mode), gg_dis, gg_fail, gg_tot, json_escape(gg_ts), json_escape(gg_la),
         cfg.config_schema_version, cfg.zram_size_mb, json_escape(&cfg.zram_algo), cfg.mmd_zram_sync, cfg.zram_runtime_resize, cfg.swapoff_headroom_pct,
         cfg.vm_swappiness, cfg.vm_vfs_cache_pressure, cfg.vm_watermark_scale_factor, cfg.vm_dirty_background_ratio, cfg.vm_dirty_ratio, cfg.vm_page_cluster, cfg.vm_stat_interval, cfg.mglru_enabled, cfg.mglru_min_ttl_ms,
         json_escape(&cfg.thp_mode), json_escape(&cfg.sched_profile), json_escape(&cfg.cpu_rate_profile), json_escape(&cfg.io_scheduler), cfg.io_read_ahead_kb, cfg.io_nr_requests,
         json_escape(&cfg.gpu_power_policy), cfg.gpu_dvfs_period_ms, json_escape(&cfg.sf_tuning_mode), cfg.watchdog_enabled,
-        json_escape(&cfg.thermal_profile), json_escape(&cfg.deepdoze_mode), cfg.deepdoze_grace_sec, cfg.deepdoze_skip_charging, cfg.disable_tracing, json_escape(&cfg.ghostgms_mode),
+        json_escape(&cfg.thermal_profile), json_escape(&cfg.deepdoze_mode), cfg.deepdoze_grace_sec, cfg.deepdoze_skip_charging, cfg.disable_tracing, json_escape(&cfg.ghostgms_mode), cfg.zram_auto_compact, cfg.charging_thermal_guard,
         json_escape(&cfg.art_dex2oat_filter), cfg.art_madvise_mb, cfg.art_boot_props,
         json_escape(&cfg.lmkd_use_psi), cfg.lmkd_psi_partial_ms, cfg.lmkd_psi_complete_ms, cfg.lmkd_thrashing_limit, cfg.lmkd_thrashing_decay, cfg.lmkd_swap_free_low_pct, cfg.lmkd_swap_util_max, json_escape(&cfg.lmkd_kill_heaviest), cfg.lmkd_kill_timeout_ms, cfg.lmkd_downgrade_pressure,
         cfg.auto_boot_diag, cfg.diag_daemon_enabled, cfg.diag_daemon_interval_sec, cfg.diag_daemon_max_mb, json_escape(&cfg.action_mode), json_escape(&cfg.recompile_scope)

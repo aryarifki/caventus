@@ -5,7 +5,7 @@ const EXEC_TIMEOUT_MS = 30000;
 const SPAWN_TIMEOUT_MS = 600000;
 
 let mockState = {
-  version: 'v2.1.2',
+  version: 'v2.2.0',
   device: 'oriole',
   android: '17',
   build: 'CP3A.261005.002.A1',
@@ -28,6 +28,7 @@ let mockState = {
     orig_data_bytes: 2407526400,
     compr_data_bytes: 859830857,
     mem_used_bytes: 880120000,
+    top_swap_app: 'com.android.chrome (184 MB)',
   },
   vm: {
     swappiness: '60',
@@ -119,6 +120,9 @@ let mockState = {
     p6_lim_mhz: 2507,
     gpu_max_mhz: 848,
     last_event: 'guard_started',
+    last_top_wake: 'wlan_txfl_wake(1m/wk5)',
+    last_susp_ok: 7,
+    last_susp_fail: 4,
   },
   ghostgms: {
     mode: 'safe',
@@ -160,6 +164,8 @@ let mockState = {
     DEEPDOZE_SKIP_CHARGING: 1,
     DISABLE_TRACING: 1,
     GHOSTGMS_MODE: 'safe',
+    ZRAM_AUTO_COMPACT: 1,
+    CHARGING_THERMAL_GUARD: 1,
     ART_DEX2OAT_FILTER: 'speed-profile',
     ART_MADVISE_MB: 64,
     ART_BOOT_PROPS: 0,
@@ -395,6 +401,13 @@ function handleMockCtl(args) {
   }
   if (cmd === 'doze-whitelist-list') {
     return Promise.resolve({ code: 0, stdout: mockWhitelist.join('\n'), stderr: '' });
+  }
+  if (cmd === 'list-user-pkgs') {
+    return Promise.resolve({
+      code: 0,
+      stdout: 'com.huskydg.magicv2ray\ncom.whatsapp\norg.telegram.messenger\ncom.shopee.id\ncom.instagram.android',
+      stderr: '',
+    });
   }
   if (cmd === 'doze-whitelist-add') {
     const pkg = args[1] || '';

@@ -24,6 +24,10 @@ const I18N = {
     adv_tools_title: 'Opsi Tools Lanjutan',
     adv_tools_sub: 'Tombol Action KernelSU & Drift Guard Watchdog',
     btn_ghostgms_logs: 'Log GhostGMS',
+    chg_therm_title: 'Thermal Charging Guard',
+    chg_therm_sub: 'Turunkan arus charge saat baterai >=41.5C / vskin >=43.5C',
+    zram_compact_title: 'Auto-Compact zRAM Saat Idle/Penuh',
+    zram_compact_sub: 'Padatkan & writeback zRAM otomatis saat Doze (>=75%) atau swap >=90%',
     quick_actions: 'Aksi Cepat',
     quick_actions_desc: 'Jalankan langsung di perangkat tanpa menunggu reboot.',
     qa_compact_title: 'Compact zRAM + Reinit LMKD',
@@ -156,6 +160,10 @@ const I18N = {
     adv_tools_title: 'Advanced Tools Options',
     adv_tools_sub: 'KernelSU Action Button & Drift Guard Watchdog',
     btn_ghostgms_logs: 'GhostGMS Logs',
+    chg_therm_title: 'Thermal Charging Guard',
+    chg_therm_sub: 'Throttle charge current when battery >=41.5C / vskin >=43.5C',
+    zram_compact_title: 'Auto-Compact zRAM on Idle/Full',
+    zram_compact_sub: 'Compact & writeback zRAM automatically on Doze (>=75%) or swap >=90%',
     quick_actions: 'Quick Actions',
     quick_actions_desc: 'Run directly on the device without rebooting.',
     qa_compact_title: 'Compact zRAM + Reinit LMKD',
@@ -388,7 +396,10 @@ function renderTelemetry(data) {
   const compr = Number(data.zram.compr_data_bytes || 0);
   const ratio = compr > 0 ? `${(orig / compr).toFixed(2)}x` : '—';
   if ($('tile-ratio')) $('tile-ratio').textContent = ratio;
-  if ($('tile-algo')) $('tile-algo').textContent = `algo: ${activeAlgo}`;
+  if ($('tile-algo')) {
+    const topSw = data.zram.top_swap_app ? ` · top: ${data.zram.top_swap_app}` : '';
+    $('tile-algo').textContent = `${activeAlgo}${topSw}`;
+  }
 
   if ($('tile-art')) $('tile-art').textContent = data.art.dex2oat_filter || '—';
   const madvMb = Math.round(Number(data.art.madvise_odex_bytes || 0) / 1048576);
@@ -431,7 +442,9 @@ function renderTelemetry(data) {
   }
   if ($('tile-doze')) {
     $('tile-doze').textContent = `${g.doze_mode || 'gentle'} · ${g.doze_state || 'ACTIVE'}`;
-    $('tile-drain').textContent = `${g.batt_ma || '0'}mA · stby ${g.standby_ma_avg || '0'}mA`;
+    const wk = g.last_top_wake && g.last_top_wake !== 'none' ? ` · ${g.last_top_wake}` : '';
+    const susp = (g.last_susp_ok || g.last_susp_fail) ? ` · s+${g.last_susp_ok || 0}/-${g.last_susp_fail || 0}` : '';
+    $('tile-drain').textContent = `${g.batt_ma || '0'}mA · stby ${g.standby_ma_avg || '0'}mA${susp}${wk}`;
   }
   if ($('guard-status-badge')) {
     $('guard-status-badge').textContent = g.running
@@ -524,6 +537,12 @@ function syncControlsFromDraft() {
   if ($('cfg-DISABLE_TRACING')) {
     $('cfg-DISABLE_TRACING').checked = Number(draftConfig.DISABLE_TRACING ?? 1) === 1;
   }
+  if ($('cfg-ZRAM_AUTO_COMPACT')) {
+    $('cfg-ZRAM_AUTO_COMPACT').checked = Number(draftConfig.ZRAM_AUTO_COMPACT ?? 1) === 1;
+  }
+  if ($('cfg-CHARGING_THERMAL_GUARD')) {
+    $('cfg-CHARGING_THERMAL_GUARD').checked = Number(draftConfig.CHARGING_THERMAL_GUARD ?? 1) === 1;
+  }
 
   setChipSelection('chips-ZRAM_ALGO', draftConfig.ZRAM_ALGO);
   setChipSelection('chips-THP_MODE', draftConfig.THP_MODE);
@@ -566,6 +585,17 @@ async function refreshWhitelist() {
   if (!box) return;
   const res = await callCtl(['doze-whitelist-list']);
   box.textContent = (res.stdout || '').trim() || '(empty)';
+  const picker = $('doze-wl-picker');
+  if (picker && picker.options.length <= 1) {
+    const pRes = await callCtl(['list-user-pkgs']);
+    const pkgs = (pRes.stdout || '').trim().split('\n').filter(Boolean);
+    pkgs.forEach(pkg => {
+      const opt = document.createElement('option');
+      opt.value = pkg;
+      opt.textContent = pkg;
+      picker.appendChild(opt);
+    });
+  }
 }
 
 async function refreshTelemetry() {
@@ -937,6 +967,19 @@ function wireControls() {
   $('cfg-DISABLE_TRACING')?.addEventListener('change', e => {
     draftConfig.DISABLE_TRACING = e.target.checked ? 1 : 0;
     updateSaveDock();
+  });
+  $('cfg-ZRAM_AUTO_COMPACT')?.addEventListener('change', e => {
+    draftConfig.ZRAM_AUTO_COMPACT = e.target.checked ? 1 : 0;
+    updateSaveDock();
+  });
+  $('cfg-CHARGING_THERMAL_GUARD')?.addEventListener('change', e => {
+    draftConfig.CHARGING_THERMAL_GUARD = e.target.checked ? 1 : 0;
+    updateSaveDock();
+  });
+  $('doze-wl-picker')?.addEventListener('change', e => {
+    if (e.target.value && $('doze-wl-input')) {
+      $('doze-wl-input').value = e.target.value;
+    }
   });
 
   // Chip groups bound to config keys

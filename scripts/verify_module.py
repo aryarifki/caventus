@@ -62,7 +62,7 @@ def check_rust_binary() -> None:
     if platform.machine() in ("aarch64", "arm64"):
         res = subprocess.run([str(bin_path), "version"], capture_output=True, text=True)
         assert res.returncode == 0, f"caventus-bin version failed: {res.stderr}"
-        assert "caventus-bin 2.1.2" in res.stdout, f"Unexpected version: {res.stdout!r}"
+        assert "caventus-bin 2.2.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, {res.stdout.strip()})")
     else:
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, aarch64 ELF verified; host={platform.machine()})")
@@ -107,8 +107,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v2.1.2"
-    assert props["versionCode"] == "212"
+    assert props["version"] == "v2.2.0"
+    assert props["versionCode"] == "220"
     assert props.get("updateJson") == "https://raw.githubusercontent.com/aryarifki/caventus/main/update.json", f"Invalid updateJson: {props.get('updateJson')!r}"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
@@ -121,10 +121,10 @@ def check_update_json(version: str) -> None:
     assert chg_path.is_file(), "Missing CHANGELOG.md"
     data = json.loads(upd_path.read_text(encoding="utf-8"))
     assert data.get("version") == version, f"update.json version mismatch: {data.get('version')!r}"
-    assert data.get("versionCode") == 212, f"update.json versionCode mismatch: {data.get('versionCode')!r}"
+    assert data.get("versionCode") == 220, f"update.json versionCode mismatch: {data.get('versionCode')!r}"
     assert data.get("zipUrl") == f"https://github.com/aryarifki/caventus/releases/download/{version}/caventus-oriole-{version}.zip"
     assert data.get("changelog") == "https://raw.githubusercontent.com/aryarifki/caventus/main/CHANGELOG.md"
-    print(f"PASS: update.json & CHANGELOG.md ({version}, versionCode=212)")
+    print(f"PASS: update.json & CHANGELOG.md ({version}, versionCode=220)")
 
 
 def check_system_prop() -> None:
@@ -207,6 +207,8 @@ validate_config_kv DEEPDOZE_MODE gentle
 validate_config_kv DEEPDOZE_GRACE_SEC 45
 validate_config_kv DEEPDOZE_SKIP_CHARGING 1
 validate_config_kv DISABLE_TRACING 1
+validate_config_kv ZRAM_AUTO_COMPACT 1
+validate_config_kv CHARGING_THERMAL_GUARD 1
 validate_config_kv ART_DEX2OAT_FILTER speed-profile
 validate_config_kv ART_BOOT_PROPS 1
 validate_config_kv AUTO_BOOT_DIAG 1
@@ -625,6 +627,9 @@ if echo "$_avc_res" | grep -q 'avc:  granted'; then exit 1; fi
         for key in ("version", "device", "ram", "zram", "vm", "thp", "sched", "cpufreq", "io", "gpu", "sf", "lmkd", "art", "watchdog_running", "diag_daemon", "guard", "ghostgms", "config"):
             assert key in status_data, f"Missing key {key} in status-json"
         assert status_data["config"]["GHOSTGMS_MODE"] == "safe"
+        assert status_data["config"]["ZRAM_AUTO_COMPACT"] == 1
+        assert status_data["config"]["CHARGING_THERMAL_GUARD"] == 1
+        assert "top_swap_app" in status_data["zram"]
         gg_data = json.loads((sb / "status_gg.json").read_text(encoding="utf-8"))
         assert gg_data["ghostgms"]["mode"] == "safe"
         assert gg_data["ghostgms"]["disabled_cnt"] >= 35

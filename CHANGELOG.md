@@ -1,5 +1,12 @@
 # Caventus Changelog
 
+## v2.2.0 (2026-12-14)
+- **Log Diet & Native `/proc` Swap Snapshots (`diag`):** Replaced failing `dumpsys meminfo` forks with zero-fork native `/proc/<pid>/status` top-10 `VmSwap` snapshots, split anomaly cooldowns by severity (`60s` OOM/PSI_MEM, `120s` thermal, `240s` thrash/allocstall), dropped `binder_debug` spam, and summarized non-Caventus `avc: denied` noise.
+- **Proactive zRAM Auto-Compact (`ZRAM_AUTO_COMPACT=1`):** Automatically compacts zRAM (and triggers idle writeback if backing_dev is active) on DeepDoze entry (`>=75%` swap) or active high-swap (`>=90%`).
+- **Thermal Charging Guard (`CHARGING_THERMAL_GUARD=1`):** Gently throttles Pixel 6 `dc_icl` when charging at `batt >= 41.5C` or `vskin >= 43.5C`, restoring automatically below `38.5C`/`40.5C`.
+- **Auto-Protect VPN Apps in DeepDoze:** Automatically excludes Magic V2Ray and common/active VPN packages from DeepDoze restriction, plus an installed-app picker in WebUI Whitelist.
+- **Wakeup Blame & Top Swap Telemetry:** Exposes `last_top_wake`, `last_susp_ok/fail`, and `top_swap_app` in `status-json` and WebUI Home tiles.
+
 ## v2.1.2 (2026-12-12)
 - **Fix Stale PID Collision After Reboot:** Both `diag` and `guard` (`caventus-bin` + shell fallbacks) now validate `/proc/<pid>/cmdline` before treating a PID file as active, preventing `diag` from failing to start after reboot when an unrelated Android process reuses the old PID.
 - **Eliminate `[power_uevent]` Log Spam:** `guard` now logs `[power_uevent]` and wakes up early only on actual charging state transitions (`0->1` / `1->0`), ignoring periodic fuel-gauge `power_supply` uevents.

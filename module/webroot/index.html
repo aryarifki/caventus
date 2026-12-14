@@ -285,6 +285,28 @@
                   </label>
                 </div>
 
+                <div class="m3-row">
+                  <div class="m3-row__content">
+                    <span class="m3-row__title" data-i18n="chg_therm_title">Thermal Charging Guard</span>
+                    <span class="m3-row__sub" data-i18n="chg_therm_sub">Turunkan arus charge saat baterai &ge;41.5&deg;C / vskin &ge;43.5&deg;C</span>
+                  </div>
+                  <label class="m3-switch">
+                    <input type="checkbox" id="cfg-CHARGING_THERMAL_GUARD" checked />
+                    <span class="m3-switch__track"><span class="m3-switch__thumb"></span></span>
+                  </label>
+                </div>
+
+                <div class="m3-row">
+                  <div class="m3-row__content">
+                    <span class="m3-row__title" data-i18n="zram_compact_title">Auto-Compact zRAM Saat Idle/Penuh</span>
+                    <span class="m3-row__sub" data-i18n="zram_compact_sub">Padatkan &amp; writeback zRAM otomatis saat Doze (&ge;75%) atau swap &ge;90%</span>
+                  </div>
+                  <label class="m3-switch">
+                    <input type="checkbox" id="cfg-ZRAM_AUTO_COMPACT" checked />
+                    <span class="m3-switch__track"><span class="m3-switch__thumb"></span></span>
+                  </label>
+                </div>
+
                 <div class="m3-row m3-row--stacked">
                   <div class="btn-row">
                     <button class="btn-pill btn-pill--tonal" id="btn-guard-start" type="button" data-i18n="btn_guard_start">Start Guard</button>
@@ -300,6 +322,9 @@
                     </div>
                   </div>
                   <pre class="terminal" id="doze-whitelist-box" style="max-height:110px">Memuat whitelist...</pre>
+                  <select class="m3-input" id="doze-wl-picker">
+                    <option value="">— Pilih aplikasi terpasang —</option>
+                  </select>
                   <div class="m3-input-row">
                     <input class="m3-input" type="text" id="doze-wl-input" placeholder="com.example.app" autocomplete="off" />
                     <button class="btn-pill btn-pill--tonal" id="btn-wl-add" type="button" style="min-height:42px;padding:0 14px">+</button>
@@ -847,7 +872,7 @@
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
               </div>
               <div class="m3-row__content">
-                <span class="m3-row__title" id="about-version">Caventus v2.1.2</span>
+                <span class="m3-row__title" id="about-version">Caventus v2.2.0</span>
                 <span class="m3-row__sub">id: caventus_oriole_ram · by aryarifki · Rust · overlay-free</span>
               </div>
             </div>

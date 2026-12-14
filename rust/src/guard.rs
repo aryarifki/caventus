@@ -1,6 +1,6 @@
 use crate::config::CaventusConfig;
 use crate::events::{EventMask, KernelWatcher};
-use crate::sysfs::{read_batt_ma, read_batt_pct, read_batt_uah, read_wakeup_sources_map, SensorPaths};
+use crate::sysfs::{read_batt_ma, read_batt_pct, read_batt_uah, read_meminfo, read_wakeup_sources_map, SensorPaths};
 use crate::util::{
     append_line, cmd_exists, env_or, is_pid_alive, is_pid_matching, kill_pid, now_epoch, now_hms,
     now_ymd_hms, read_trimmed, run_cmd_output, run_cmd_quiet, set_daemon_oom_adj, to_deci,
@@ -163,6 +163,56 @@ fn apply_zone_caps(prof: &str, zone: &str) -> Caps {
     }
 }
 
+fn find_dc_icl_cooling() -> Option<(PathBuf, u32)> {
+    let rd = fs::read_dir("/sys/class/thermal").ok()?;
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if let Some(t) = read_trimmed(&p.join("type")) {
+            if t == "dc_icl" {
+                let max_s = read_trimmed(&p.join("max_state"))
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(4);
+                return Some((p.join("cur_state"), max_s));
+            }
+        }
+    }
+    None
+}
+
+fn set_dc_icl_state(node: &Option<(PathBuf, u32)>, state: u32) {
+    if dry_run() {
+        return;
+    }
+    if let Some((path, _)) = node {
+        let _ = fs::write(path, state.to_string().as_bytes());
+    }
+}
+
+fn run_proactive_zram_compact(reason: &str, do_writeback: bool) -> u64 {
+    let mi = read_meminfo();
+    let pct = if mi.swap_total_kb > 0 {
+        mi.swap_used_kb().saturating_mul(100) / mi.swap_total_kb
+    } else {
+        0
+    };
+    if dry_run() {
+        return pct;
+    }
+    let compact_p = Path::new("/sys/block/zram0/compact");
+    if compact_p.exists() {
+        let _ = fs::write(compact_p, b"1");
+    }
+    if do_writeback {
+        let bdev = read_trimmed(Path::new("/sys/block/zram0/backing_dev")).unwrap_or_else(|| "none".to_string());
+        if !bdev.is_empty() && bdev != "none" {
+            let _ = fs::write("/sys/block/zram0/idle", b"all");
+            let _ = fs::write("/sys/block/zram0/writeback", b"idle");
+        }
+    }
+    rt_event(&format!("[zram_compact] reason={} swap_pct={}%", reason, pct));
+    pct
+}
+
 fn ensure_whitelist() {
     let wf = whitelist_file();
     if wf.exists() {
@@ -214,6 +264,34 @@ fn build_effective_whitelist() -> HashSet<String> {
             if let Some(pkg) = s.trim().split('/').next() {
                 if valid_pkg_name(pkg) {
                     set.insert(pkg.to_string());
+                }
+            }
+        }
+    }
+    for vpn_pkg in [
+        "com.huskydg.magicv2ray",
+        "com.v2ray.ang",
+        "com.github.kr328.clash",
+        "io.nekohasekai.sfa",
+        "com.tailscale.ipn",
+        "com.wireguard.android",
+        "com.cloudflare.onedotonedotonedotone",
+        "org.torproject.android",
+    ] {
+        set.insert(vpn_pkg.to_string());
+    }
+    if !dry_run() && cmd_exists("dumpsys") {
+        if let Some(out) = run_cmd_output("dumpsys", &["connectivity"]) {
+            let s = String::from_utf8_lossy(&out.stdout);
+            for line in s.lines() {
+                if line.contains("Vpn") || line.contains("mPackage=") {
+                    if let Some(idx) = line.find("mPackage=") {
+                        let rest = &line[idx + 9..];
+                        let pkg = rest.split(|c: char| c.is_whitespace() || c == ',' || c == ')').next().unwrap_or("");
+                        if valid_pkg_name(pkg) {
+                            set.insert(pkg.to_string());
+                        }
+                    }
                 }
             }
         }
@@ -732,15 +810,19 @@ fn write_guard_status(
     caps: &Caps,
     updated: &str,
     last_evt: &str,
+    last_top_wake: &str,
+    last_susp_ok: u64,
+    last_susp_fail: u64,
 ) {
     let body = format!(
         "state={}\npid={}\nstarted={}\nthermal_profile={}\ndoze_mode={}\nscreen={}\n\
          thermal_zone={}\ndoze_state={}\nvskin_c={}\nquiet_c={}\nbig_c={}\nbatt_c={}\n\
          batt_ma={}\nbatt_pct={}\nstandby_ma_avg={}\nstandby_ma_min={}\nstandby_ma_max={}\n\
          doze_cycles={}\nrestricted_cnt={}\nbg_uclamp={}\np6_lim_mhz={}\ngpu_max_mhz={}\n\
-         updated={}\nlast_event={}\n",
+         updated={}\nlast_event={}\nlast_top_wake={}\nlast_susp_ok={}\nlast_susp_fail={}\n",
         state, pid, started, tprof, dmode, screen, tzone, dstate, vsk, qc, big, batc, bma, bpct,
-        savg, smin, smax, dcyc, rcnt, caps.bg, caps.p6_mhz, caps.gpu_mhz, updated, last_evt
+        savg, smin, smax, dcyc, rcnt, caps.bg, caps.p6_mhz, caps.gpu_mhz, updated, last_evt,
+        last_top_wake, last_susp_ok, last_susp_fail
     );
     let _ = write_atomic(target, &body);
 }
@@ -810,6 +892,12 @@ fn cmd_loop() -> i32 {
     let mut stby_max: u64 = 0;
     let mut doze_cycles: u64 = 0;
     let mut restricted_cnt: usize = 0;
+    let mut last_top_wake = String::new();
+    let mut last_susp_ok: u64 = 0;
+    let mut last_susp_fail: u64 = 0;
+    let mut last_compact_ep: i64 = 0;
+    let dc_icl = find_dc_icl_cooling();
+    let mut chg_throttled = false;
 
     let poll_s: u64 = env_or("CAVENTUS_GUARD_POLL_SEC", "2").parse().unwrap_or(2).max(1);
     let doze_poll_s: u64 = env_or("CAVENTUS_GUARD_DOZE_POLL_SEC", "30").parse().unwrap_or(30).max(1);
@@ -900,6 +988,14 @@ fn cmd_loop() -> i32 {
                                 "[doze_enter] mode={} restricted={} batt_pct={}% batt_ma={}mA bg={} p6_lim={}MHz",
                                 cfg.deepdoze_mode, restricted_cnt, bpct, bma, caps.bg, caps.p6_mhz
                             ));
+                            if cfg.zram_auto_compact == 1 && (now_ep - last_compact_ep) >= 600 {
+                                let mi = read_meminfo();
+                                let spct = if mi.swap_total_kb > 0 { mi.swap_used_kb().saturating_mul(100) / mi.swap_total_kb } else { 0 };
+                                if spct >= 75 {
+                                    last_compact_ep = now_ep;
+                                    run_proactive_zram_compact("doze_enter", true);
+                                }
+                            }
                         } else {
                             doze_state = DozeState::Active;
                             screen_off_since = 0;
@@ -968,6 +1064,9 @@ fn cmd_loop() -> i32 {
             }
             let wakeup_p = doze_state_dir().join("wakeup_enter.tsv");
             let top_wk = read_top_wakeup_source(Some(&wakeup_p));
+            last_top_wake = top_wk.clone();
+            last_susp_ok = ds_ok;
+            last_susp_fail = ds_fl;
             let restored = doze_exit(&cfg.deepdoze_mode);
             restricted_cnt = 0;
             cur_zone = decide_thermal_zone(&cfg.thermal_profile, "Z0", &vsk, &big, &batc).to_string();
@@ -1039,6 +1138,32 @@ fn cmd_loop() -> i32 {
             guard_heal_sysfs_drift(&cfg);
         }
 
+        if cfg.zram_auto_compact == 1 && doze_state != DozeState::Deep && (now_ep - last_compact_ep) >= 900 {
+            let mi = read_meminfo();
+            let spct = if mi.swap_total_kb > 0 { mi.swap_used_kb().saturating_mul(100) / mi.swap_total_kb } else { 0 };
+            if spct >= 90 {
+                last_compact_ep = now_ep;
+                run_proactive_zram_compact("high_swap", false);
+            }
+        }
+
+        if let Some((_, max_s)) = dc_icl {
+            let bat_d = to_deci(&batc);
+            let vsk_d = to_deci(&vsk);
+            if cfg.charging_thermal_guard == 1 && chg && (bat_d >= 415 || vsk_d >= 435) {
+                if !chg_throttled {
+                    let target_s = max_s.saturating_sub(1).max(1);
+                    set_dc_icl_state(&dc_icl, target_s);
+                    chg_throttled = true;
+                    rt_event(&format!("[chg_thermal] throttled state={} batt={}C vskin={}C", target_s, batc, vsk));
+                }
+            } else if chg_throttled && (!chg || cfg.charging_thermal_guard == 0 || (bat_d <= 385 && vsk_d <= 405)) {
+                set_dc_icl_state(&dc_icl, 0);
+                chg_throttled = false;
+                rt_event(&format!("[chg_thermal] restored batt={}C vskin={}C chg={}", batc, vsk, chg));
+            }
+        }
+
         let sig = format!("{}|{}|{}|{}", scr_label, cur_zone, doze_state.as_str(), last_evt);
         if sig != last_status_sig
             || (doze_state != DozeState::Deep && (now_ep - last_status_epoch) >= 10)
@@ -1070,6 +1195,9 @@ fn cmd_loop() -> i32 {
                 &caps,
                 &now_t,
                 &last_evt,
+                &last_top_wake,
+                last_susp_ok,
+                last_susp_fail,
             );
         }
 
@@ -1094,6 +1222,9 @@ fn cmd_loop() -> i32 {
         }
     }
 
+    if chg_throttled {
+        set_dc_icl_state(&dc_icl, 0);
+    }
     if doze_state == DozeState::Deep || doze_state_dir().join("touched.pkgs").exists() {
         doze_exit(&cfg.deepdoze_mode);
     }
@@ -1122,6 +1253,9 @@ fn cmd_loop() -> i32 {
         &off_caps,
         &now_hms(),
         &last_evt,
+        &last_top_wake,
+        last_susp_ok,
+        last_susp_fail,
     );
     let _ = fs::remove_file(pid_file);
     0
@@ -1230,7 +1364,11 @@ fn cmd_stop() -> i32 {
         &off_caps,
         &now_hms(),
         "stopped",
+        &read_status_kv("last_top_wake", ""),
+        read_status_kv("last_susp_ok", "0").parse().unwrap_or(0),
+        read_status_kv("last_susp_fail", "0").parse().unwrap_or(0),
     );
+    set_dc_icl_state(&find_dc_icl_cooling(), 0);
     println!("STOPPED");
     0
 }
@@ -1259,9 +1397,12 @@ pub fn guard_status_line() -> String {
     let p6l = read_status_kv("p6_lim_mhz", "2507");
     let gpul = read_status_kv("gpu_max_mhz", "848");
     let le = read_status_kv("last_event", "-").replace('|', "/");
+    let ltw = read_status_kv("last_top_wake", "").replace('|', "/");
+    let lsok = read_status_kv("last_susp_ok", "0");
+    let lsfl = read_status_kv("last_susp_fail", "0");
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-        state, pid, tp, dm, scr, tz, ds, vsk, qc, bma, bpct, savg, smin, smax, dcyc, rcnt, bgu, p6l, gpul, le
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        state, pid, tp, dm, scr, tz, ds, vsk, qc, bma, bpct, savg, smin, smax, dcyc, rcnt, bgu, p6l, gpul, le, ltw, lsok, lsfl
     )
 }
 

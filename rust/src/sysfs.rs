@@ -296,12 +296,6 @@ pub fn read_uptime_s() -> u64 {
         .unwrap_or(0)
 }
 
-pub fn read_loadavg_1m_int() -> u64 {
-    read_trimmed(Path::new("/proc/loadavg"))
-        .and_then(|s| s.split_whitespace().next()?.split('.').next()?.parse::<u64>().ok())
-        .unwrap_or(0)
-}
-
 pub fn read_policy_mhz(pol: &str) -> u64 {
     let p = format!("/sys/devices/system/cpu/cpufreq/{}/scaling_cur_freq", pol);
     read_trimmed(Path::new(&p))
@@ -411,6 +405,59 @@ pub fn read_wakeup_sources_map() -> HashMap<String, (u64, u64)> {
         }
     }
     map
+}
+
+pub fn read_top_swap_procs(limit: usize) -> Vec<(u64, u64, u32, String)> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir("/proc") else {
+        return out;
+    };
+    for ent in rd.flatten() {
+        let fname = ent.file_name();
+        let Some(pstr) = fname.to_str() else { continue };
+        if !pstr.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(pid) = pstr.parse::<u32>() else { continue };
+        let Ok(st) = fs::read_to_string(ent.path().join("status")) else {
+            continue;
+        };
+        let mut name = String::new();
+        let mut rss_kb: u64 = 0;
+        let mut swap_kb: u64 = 0;
+        for line in st.lines() {
+            if let Some(rest) = line.strip_prefix("Name:") {
+                name = rest.trim().to_string();
+            } else if let Some(rest) = line.strip_prefix("VmRSS:") {
+                rss_kb = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .unwrap_or(0);
+            } else if let Some(rest) = line.strip_prefix("VmSwap:") {
+                swap_kb = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .unwrap_or(0);
+            }
+        }
+        if swap_kb > 0 && !name.is_empty() {
+            let cmd = read_trimmed(&ent.path().join("cmdline"))
+                .map(|c| c.replace('\0', " "))
+                .unwrap_or_default();
+            let label = cmd
+                .split_whitespace()
+                .next()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.rsplit('/').next().unwrap_or(s).to_string())
+                .unwrap_or(name);
+            out.push((swap_kb, rss_kb, pid, label));
+        }
+    }
+    out.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    out.truncate(limit);
+    out
 }
 
 pub fn extract_bracketed(path: &Path) -> String {

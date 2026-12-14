@@ -1,9 +1,9 @@
 use crate::config::CaventusConfig;
 use crate::events::KernelWatcher;
 use crate::sysfs::{
-    extract_bracketed, read_batt_ma, read_batt_pct, read_gpu_mhz, read_loadavg_1m_int, read_meminfo,
-    read_policy_mhz, read_psi_avg10, read_top_rss_procs, read_uptime_s, read_vmstat, read_zram_bd_count,
-    read_zram_mm_stat, SensorPaths,
+    extract_bracketed, read_batt_ma, read_batt_pct, read_gpu_mhz, read_meminfo,
+    read_policy_mhz, read_psi_avg10, read_top_rss_procs, read_top_swap_procs, read_uptime_s,
+    read_vmstat, read_zram_bd_count, read_zram_mm_stat, SensorPaths,
 };
 use crate::util::{
     append_line, cmd_exists, dir_size_kb, env_or, file_size_bytes, is_pid_alive, is_pid_matching,
@@ -374,9 +374,13 @@ fn rt_collect_events(first: bool) {
         }
         let mut max_ts = last_dm;
         let mut norm = Vec::new();
-        let mut avc = Vec::new();
+        let mut avc_rel = Vec::new();
+        let mut avc_total = 0usize;
         for line in dm_raw.lines() {
             let low = line.to_ascii_lowercase();
+            if low.contains("binder_debug:") {
+                continue;
+            }
             let matched = ["zram", "swap", "oom", "lmk", "thermal", "throttle", "cpufreq", "vendor_sched", "mali", "ufshcd", "denied", "hung_task", "blocked for more than", "artd", "odrefresh", "pm: suspend", "freezing of tasks", "suspend entry", "suspend exit", "alarmtimer", "warning:", "call trace:", "bug:", "failed to freeze"]
                 .iter()
                 .any(|kw| low.contains(kw));
@@ -394,7 +398,12 @@ fn rt_collect_events(first: bool) {
             };
             if ts > last_dm || (ts < 0.0 && last_dm < 0.0) {
                 if low.contains("avc:") && low.contains("denied") {
-                    avc.push(line);
+                    avc_total += 1;
+                    if (low.contains("caventus") || low.contains("lmkd") || low.contains("thermal"))
+                        && avc_rel.len() < 5
+                    {
+                        avc_rel.push(line);
+                    }
                 } else {
                     norm.push(line);
                 }
@@ -403,17 +412,17 @@ fn rt_collect_events(first: bool) {
                 }
             }
         }
-        if !norm.is_empty() || !avc.is_empty() {
+        if !norm.is_empty() || avc_total > 0 {
             append_line(&ev_path, &format!("--- [dmesg @ {}] ---", ev_now));
             let start = norm.len().saturating_sub(60);
             for l in &norm[start..] {
                 append_line(&ev_path, l);
             }
-            for l in avc.iter().take(5) {
+            for l in &avc_rel {
                 append_line(&ev_path, l);
             }
-            if avc.len() > 5 {
-                append_line(&ev_path, &format!("[avc_summary] total={} suppressed={}", avc.len(), avc.len() - 5));
+            if avc_total > avc_rel.len() {
+                append_line(&ev_path, &format!("[avc_summary] total={} suppressed={}", avc_total, avc_total - avc_rel.len()));
             }
             if max_ts > last_dm {
                 let _ = write_atomic(&state_dm, &format!("{:.6}\n", max_ts));
@@ -508,26 +517,15 @@ fn rt_write_anomaly_snapshot(reason: &str, sp: &SensorPaths) {
             || r.contains("PSI_MEM")
             || r.contains("ALLOCSTALL")
             || r.contains("OOM")
-    ) && cmd_exists("dumpsys")
-    {
-        s.push_str("[dumpsys meminfo compact]\n");
-        if read_loadavg_1m_int() >= 15 {
-            s.push_str("(dumpsys meminfo skipped: load>=15)\n");
-        } else if cmd_exists("timeout") {
-            let mut wrote = false;
-            if let Some(out) = run_cmd_output("timeout", &["2", "dumpsys", "meminfo"]) {
-                let text = String::from_utf8_lossy(&out.stdout);
-                for l in text.lines().take(25) {
-                    s.push_str(l);
-                    s.push('\n');
-                    wrote = true;
-                }
-            }
-            if !wrote {
-                s.push_str("(dumpsys meminfo unavailable/empty)\n");
-            }
+    ) {
+        s.push_str("[proc top 10 VmSwap (native /proc)]\n  PID  SWAP_KB   RSS_KB NAME\n");
+        let top_sw = read_top_swap_procs(10);
+        if top_sw.is_empty() {
+            s.push_str("(no VmSwap processes)\n");
         } else {
-            s.push_str("(dumpsys meminfo unavailable/empty)\n");
+            for (sw_kb, rss_kb, pid, name) in top_sw {
+                s.push_str(&format!("{:>5} {:>8} {:>8} {}\n", pid, sw_kb, rss_kb, name));
+            }
         }
     }
     s.push('\n');
@@ -722,11 +720,21 @@ fn cmd_daemon_loop() -> i32 {
                     rt_write_anomaly_snapshot(&flags, &sp);
                 }
             } else {
-                let cd = if ["OOM", "LOWMEM", "SWAPFULL", "PSI_MEM", "PSI_IO", "THRASH", "ALLOCSTALL"]
+                let cd = if ["OOM", "LOWMEM", "SWAPFULL", "PSI_MEM"]
                     .iter()
                     .any(|k| flags.contains(k))
                 {
                     60
+                } else if ["THERMAL", "VSKIN_CLIFF"]
+                    .iter()
+                    .any(|k| flags.contains(k))
+                {
+                    120
+                } else if ["THRASH", "ALLOCSTALL", "PSI_IO"]
+                    .iter()
+                    .any(|k| flags.contains(k))
+                {
+                    240
                 } else {
                     300
                 };
