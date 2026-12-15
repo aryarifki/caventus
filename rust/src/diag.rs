@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-const METRICS_HEADER: &str = "ts\tuptime_s\tmem_avail_mb\tmem_free_mb\tcached_mb\tanon_mb\tswap_used_mb\tswap_total_mb\tzram_orig_mb\tzram_compr_mb\tzram_mem_mb\tbd_count\td_pswpin\td_pswpout\td_pgmajfault\td_pgsteal_direct\td_allocstall\td_oom\tpsi_cpu10\tpsi_io10\tpsi_mem10\tpsi_mem_full10\tbig_c\tmid_c\tbatt_c\tcool0\tcool1\tcool2\tp0_mhz\tp4_mhz\tp6_mhz\tquiet_c\tvskin_c\tcool_gpu\tgpu_mhz\tbatt_ma\tbatt_pct\tscreen\ttzone\tdoze\tguard_caps\tflags";
+const METRICS_HEADER: &str = "ts\tuptime_s\tmem_avail_mb\tmem_free_mb\tcached_mb\tanon_mb\tswap_used_mb\tswap_total_mb\tzram_orig_mb\tzram_compr_mb\tzram_mem_mb\tbd_count\td_pswpin\td_pswpout\td_pgmajfault\td_pgsteal_direct\td_allocstall\td_oom\tpsi_cpu10\tpsi_io10\tpsi_mem10\tpsi_mem_full10\tbig_c\tmid_c\tbatt_c\tcool0\tcool1\tcool2\tp0_mhz\tp4_mhz\tp6_mhz\tquiet_c\tvskin_c\tcool_gpu\tgpu_mhz\tbatt_ma\tbatt_pct\tscreen\ttzone\tdoze\tguard_caps\trender\tr_procs\tflags";
 
 fn rt_dir() -> PathBuf {
     PathBuf::from(env_or("CAVENTUS_RT_DIR", "/data/adb/caventus/realtime"))
@@ -691,14 +691,23 @@ fn cmd_daemon_loop() -> i32 {
         if file_size_bytes(&metrics_p) == 0 {
             let _ = write_atomic(&metrics_p, &format!("{}\n", METRICS_HEADER));
         }
+        let render_st = crate::render::status();
+        let render_state = if crate::render::is_active() { "active" } else { "off" };
+        let render_procs: u64 = render_st
+            .lines()
+            .find(|l| l.starts_with("PROCS="))
+            .and_then(|l| l.split('=').nth(1))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
         let row = format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             now_t, up_s, ma_mb, mf_mb, ca_mb, an_mb, su_mb, st_mb,
             zorig_mb, zcomp_mb, zmem_mb, bd_cnt,
             d_pin, d_pout, d_maj, d_sd, d_ast, d_oom,
             p_cpu, p_io, p_mem, p_mem_f,
             big_c, mid_c, bat_c, c0, c1, c2, m0, m4, m6,
-            quiet_c, vskin_c, cgpu, mgpu, bma, bpct, scr, tzone, doze, gcaps, flags
+            quiet_c, vskin_c, cgpu, mgpu, bma, bpct, scr, tzone, doze, gcaps,
+            render_state, render_procs, flags
         );
         append_line(&metrics_p, &row);
         samples += 1;
@@ -768,8 +777,13 @@ fn cmd_daemon_loop() -> i32 {
             }
         }
 
+        // Render Mode defers the forensic logger so it does not steal CPU/IO
+        // from a render; the moment Render Mode exits the normal interval returns.
+        let render_active = crate::render::is_active();
         let sleep_iv = if in_deep {
             if doze == "DEEP" { 60 } else { 30 }
+        } else if render_active {
+            cfg.render_diag_interval_sec.max(cfg.diag_daemon_interval_sec)
         } else {
             cfg.diag_daemon_interval_sec
         };

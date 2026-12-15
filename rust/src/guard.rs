@@ -1,4 +1,5 @@
 use crate::config::CaventusConfig;
+use crate::render;
 use crate::events::{EventMask, KernelWatcher};
 use crate::sysfs::{read_batt_ma, read_batt_pct, read_batt_uah, read_meminfo, read_wakeup_sources_map, SensorPaths};
 use crate::util::{
@@ -125,7 +126,7 @@ struct Caps {
     gpu_mhz: u32,
 }
 
-fn apply_zone_caps(prof: &str, zone: &str) -> Caps {
+fn apply_zone_caps_ex(prof: &str, zone: &str, skip_gpu: bool) -> Caps {
     let (ta, fg, bg, sbg, d2o, p0, p4, p6, gpu) = match zone {
         "SOFF" => ("512", "512", "192", "192", "256", "1401000", "1328000", "1277000", "400000"),
         "Z1" => match prof {
@@ -154,13 +155,26 @@ fn apply_zone_caps(prof: &str, zone: &str) -> Caps {
     write_node("/sys/devices/system/cpu/cpufreq/policy0/sched_pixel/limit_frequency", p0);
     write_node("/sys/devices/system/cpu/cpufreq/policy4/sched_pixel/limit_frequency", p4);
     write_node("/sys/devices/system/cpu/cpufreq/policy6/sched_pixel/limit_frequency", p6);
-    write_node("/sys/devices/platform/1c500000.mali/scaling_max_freq", gpu);
+    if !skip_gpu {
+        write_node("/sys/devices/platform/1c500000.mali/scaling_max_freq", gpu);
+    }
 
+    let gpu_report = if skip_gpu {
+        read_trimmed(Path::new("/sys/devices/platform/1c500000.mali/scaling_max_freq"))
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or_else(|| gpu.parse().unwrap_or(848000))
+    } else {
+        gpu.parse().unwrap_or(848000)
+    };
     Caps {
         bg: bg.parse().unwrap_or(512),
         p6_mhz: p6.parse::<u32>().unwrap_or(2507000) / 1000,
-        gpu_mhz: gpu.parse::<u32>().unwrap_or(848000) / 1000,
+        gpu_mhz: gpu_report / 1000,
     }
+}
+
+fn apply_zone_caps(prof: &str, zone: &str) -> Caps {
+    apply_zone_caps_ex(prof, zone, false)
 }
 
 fn find_dc_icl_cooling() -> Option<(PathBuf, u32)> {
@@ -863,6 +877,9 @@ fn cmd_loop() -> i32 {
         let restored = doze_exit(&cfg.deepdoze_mode);
         rt_event(&format!("[guard_recover] cleaned stale deepdoze packages restored={}", restored));
     }
+    if render::recover_if_stale() {
+        rt_event("[guard_recover] restored stale render snapshot");
+    }
 
     let mut cur_zone = if cfg.thermal_profile == "off" { "OFF" } else { "Z0" }.to_string();
     let mut caps = apply_zone_caps(&cfg.thermal_profile, &cur_zone);
@@ -898,6 +915,8 @@ fn cmd_loop() -> i32 {
     let mut last_compact_ep: i64 = 0;
     let dc_icl = find_dc_icl_cooling();
     let mut chg_throttled = false;
+    let mut last_render_epoch: i64 = 0;
+    let mut render_active = render::is_active();
 
     let poll_s: u64 = env_or("CAVENTUS_GUARD_POLL_SEC", "2").parse().unwrap_or(2).max(1);
     let doze_poll_s: u64 = env_or("CAVENTUS_GUARD_DOZE_POLL_SEC", "30").parse().unwrap_or(30).max(1);
@@ -953,8 +972,38 @@ fn cmd_loop() -> i32 {
         let bma = read_batt_ma();
         let bpct = read_batt_pct();
 
+        // Render Mode: a render must survive screen-off. DeepDoze entry (which
+        // applies the SOFF caps: Mali 400 MHz, p6 1277 MHz) is suppressed while
+        // a render is armed; the thermal zone logic below keeps protecting the SoC.
+        if cfg.render_enabled == 1 {
+            let interval = if render_active { 5 } else { cfg.render_detect_interval_sec as i64 };
+            if now_ep - last_render_epoch >= interval {
+                last_render_epoch = now_ep;
+                let was_active = render_active;
+                render_active = render::tick(render::Tick {
+                    cfg: &cfg,
+                    zone: &cur_zone,
+                    batt: &batc,
+                    vskin: &vsk,
+                    big: &big,
+                    charging: chg,
+                    screen_off: raw_scr == "off",
+                });
+                if render_active {
+                    last_evt = format!("render_active_{}", cur_zone);
+                } else if was_active {
+                    // hand the Mali cap back to the zone policy immediately
+                    caps = apply_zone_caps(&cfg.thermal_profile, &cur_zone);
+                }
+            }
+        }
+
         let mut need_finish: Option<&str> = None;
-        if raw_scr == "off" {
+        if render_active {
+            if doze_state != DozeState::Active {
+                need_finish = Some("render");
+            }
+        } else if raw_scr == "off" {
             match doze_state {
                 DozeState::Active => {
                     if cfg.deepdoze_mode != "off" && (cfg.deepdoze_skip_charging != 1 || !chg) && screen_off_since == 0 {
@@ -1070,7 +1119,7 @@ fn cmd_loop() -> i32 {
             let restored = doze_exit(&cfg.deepdoze_mode);
             restricted_cnt = 0;
             cur_zone = decide_thermal_zone(&cfg.thermal_profile, "Z0", &vsk, &big, &batc).to_string();
-            caps = apply_zone_caps(&cfg.thermal_profile, &cur_zone);
+            caps = apply_zone_caps_ex(&cfg.thermal_profile, &cur_zone, render_active);
             doze_state = DozeState::Active;
             screen_off_since = 0;
             big_hot_streak = 0;
@@ -1124,7 +1173,7 @@ fn cmd_loop() -> i32 {
                 cur_zone = next_zone.to_string();
                 big_hot_streak = 0;
                 cool_streak = 0;
-                caps = apply_zone_caps(&cfg.thermal_profile, &cur_zone);
+                caps = apply_zone_caps_ex(&cfg.thermal_profile, &cur_zone, render_active);
                 last_evt = format!("tz_{}_{}_v{}", prev, cur_zone, vsk);
                 rt_event(&format!(
                     "[thermal_zone] {}->{} profile={} vskin={}C quiet={}C big={}C batt={}C bg={} p6_lim={}MHz gpu_max={}MHz",
@@ -1222,6 +1271,9 @@ fn cmd_loop() -> i32 {
         }
     }
 
+    if render::is_active() {
+        let _ = render::stop("guard_stop");
+    }
     if chg_throttled {
         set_dc_icl_state(&dc_icl, 0);
     }
