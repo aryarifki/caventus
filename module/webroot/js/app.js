@@ -38,6 +38,22 @@ const I18N = {
     qa_apply_sub: 'Sinkronkan VM, MGLRU, LMKD & zRAM (aman OOM)',
     qa_diag_title: 'Ekspor Log Realtime (Multi-Jam)',
     qa_diag_sub: 'Gabungkan rekaman daemon /data/adb/caventus/realtime/ ke laporan lengkap',
+    render_title: 'Render Mode',
+    render_desc: 'Profil throughput berkelanjutan untuk render di container Droidspaces. CPU mengikuti window thermal HAL (tidak pernah melawan HAL), GPU dapat lantai frekuensi, DeepDoze ditahan, logger diperlonggar, dan semua node dipulihkan persis saat mode berhenti.',
+    render_auto_title: 'Deteksi otomatis beban render',
+    render_auto_sub: 'chromium / node (Remotion, HyperFrames) / ffmpeg / blender / renderer kustom di container — butuh 2 sampel berturut ≥150% CPU',
+    render_start30: 'Mulai Render Mode — 30 menit',
+    render_start30_sub: 'Render pendek / uji 48 frame',
+    render_start120: 'Mulai Render Mode — 120 menit',
+    render_start120_sub: 'Render panjang; keluar otomatis saat durasi habis, render selesai, atau batas keras suhu',
+    render_stop_title: 'Berhenti darurat & pulihkan node',
+    render_stop_sub: 'Kembalikan scaling_max_freq, Mali floor/hint, uclamp sys, dan memory.low ke nilai sebelum Render Mode',
+    qa_render_title: 'Render Mode (30 menit)',
+    qa_render_sub: 'Bebaskan container Droidspaces dari cap thermal harian & tahan DeepDoze',
+    render_off: 'Render Mode: nonaktif',
+    render_on: 'Render Mode: aktif',
+    btn_start: 'Start',
+    btn_stop: 'Stop',
     btn_run: 'Run',
     btn_execute: 'Execute',
     btn_capture: 'Capture',
@@ -174,6 +190,22 @@ const I18N = {
     qa_apply_sub: 'Sync VM, MGLRU, LMKD & zRAM (OOM-guarded)',
     qa_diag_title: 'Export Realtime Logs (Multi-Hour)',
     qa_diag_sub: 'Bundle daemon logs from /data/adb/caventus/realtime/ into full report',
+    render_title: 'Render Mode',
+    render_desc: 'Sustained-throughput profile for renders inside the Droidspaces container. CPU follows the thermal HAL window (never fights it), the GPU gets a frequency floor, DeepDoze is held off, the logger backs off, and every node is restored exactly when the mode stops.',
+    render_auto_title: 'Auto-detect render workload',
+    render_auto_sub: 'chromium / node (Remotion, HyperFrames) / ffmpeg / blender / custom renderer inside the container — needs 2 consecutive samples ≥150% CPU',
+    render_start30: 'Start Render Mode — 30 minutes',
+    render_start30_sub: 'Short render / 48-frame benchmark',
+    render_start120: 'Start Render Mode — 120 minutes',
+    render_start120_sub: 'Long render; exits automatically on duration, idle, or hard thermal limits',
+    render_stop_title: 'Emergency stop & restore nodes',
+    render_stop_sub: 'Restores scaling_max_freq, Mali floor/hint, sys uclamp and memory.low to their pre-Render Mode values',
+    qa_render_title: 'Render Mode (30 minutes)',
+    qa_render_sub: 'Free the Droidspaces container from the daily thermal caps & hold off DeepDoze',
+    render_off: 'Render Mode: off',
+    render_on: 'Render Mode: on',
+    btn_start: 'Start',
+    btn_stop: 'Stop',
     btn_run: 'Run',
     btn_execute: 'Execute',
     btn_capture: 'Capture',
@@ -360,8 +392,33 @@ function switchPage(pageId) {
   }
 }
 
+function renderRenderMode(r) {
+  const st = $('render-state');
+  const det = $('render-detail');
+  const pill = $('render-pill');
+  if (!st) return;
+  const active = r && r.state === 'active';
+  const L = I18N[currentLang] || I18N.id;
+  st.textContent = active ? L.render_on : L.render_off;
+  if (pill) {
+    pill.textContent = active ? 'ON' : 'OFF';
+    pill.classList.toggle('m3-value-pill--error', false);
+    pill.classList.toggle('m3-value-pill--ok', active);
+  }
+  if (!det) return;
+  if (!active) {
+    const auto = String(liveState?.config?.RENDER_AUTO ?? 1) === '1' ? 'auto on' : 'auto off';
+    const workers = liveState?.config?.RENDER_WORKERS ?? 4;
+    det.textContent = `${auto} · worker ${workers} · suhu — · freq —`;
+    return;
+  }
+  const rem = Math.max(0, Math.round(Number(r.remaining_s || 0) / 60));
+  det.textContent = `${r.names || '—'} · ${r.procs || 0} proc · sisa ${rem}m · ${r.zone || '—'} · CPU ${r.cpu_target || '—'} MHz · GPU ${r.gpu || '—'} MHz · ${r.batt_c || '—'}°C`;
+}
+
 function renderTelemetry(data) {
   liveState = data;
+  renderRenderMode(data.render);
   const pill = $('device-pill');
   if (!isKsuEnvironment()) {
     pill.textContent = `${data.device} · Preview`;
@@ -509,6 +566,9 @@ function syncControlsFromDraft() {
 
   if ($('cfg-MMD_ZRAM_SYNC')) {
     $('cfg-MMD_ZRAM_SYNC').checked = Number(draftConfig.MMD_ZRAM_SYNC) === 1;
+  }
+  if ($('cfg-RENDER_AUTO')) {
+    $('cfg-RENDER_AUTO').checked = Number(draftConfig.RENDER_AUTO ?? 1) === 1;
   }
   if ($('cfg-ZRAM_RUNTIME_RESIZE')) {
     $('cfg-ZRAM_RUNTIME_RESIZE').checked = Number(draftConfig.ZRAM_RUNTIME_RESIZE) === 1;
@@ -888,6 +948,23 @@ function wireControls() {
     refreshTelemetry();
   });
   $('qa-diag')?.addEventListener('click', runRealtimeExport);
+  const startRender = async (minutes) => {
+    const res = await callCtl(['render-start', '--minutes', String(minutes), '--reason', 'webui']);
+    showSnackbar((res.stdout || res.stderr || 'render-start').trim());
+    await refreshTelemetry();
+  };
+  $('qa-render-30')?.addEventListener('click', () => startRender(30));
+  $('render-start-30')?.addEventListener('click', () => startRender(30));
+  $('render-start-120')?.addEventListener('click', () => startRender(120));
+  $('render-stop')?.addEventListener('click', async () => {
+    const res = await callCtl(['render-stop', '--reason', 'webui_stop']);
+    showSnackbar((res.stdout || res.stderr || 'render-stop').trim());
+    await refreshTelemetry();
+  });
+  $('cfg-RENDER_AUTO')?.addEventListener('change', e => {
+    draftConfig.RENDER_AUTO = e.target.checked ? 1 : 0;
+    updateSaveDock();
+  });
 
   // Tuning Presets
   document.querySelectorAll('#preset-chips .m3-chip').forEach(btn => {

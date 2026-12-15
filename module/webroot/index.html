@@ -124,6 +124,17 @@
               <span class="m3-value-pill">Apply</span>
             </div>
 
+            <div class="m3-row m3-row--clickable" id="qa-render-30">
+              <div class="m3-icon-badge m3-icon-badge--tertiary">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h16v12H4V4zm2 2v8h12V6H6zm6 10h2v2h4v2H6v-2h4v-2zM8 8h8v4H8V8z"/></svg>
+              </div>
+              <div class="m3-row__content">
+                <span class="m3-row__title" data-i18n="qa_render_title">Render Mode (30 menit)</span>
+                <span class="m3-row__sub" data-i18n="qa_render_sub">Bebaskan container Droidspaces dari cap thermal harian &amp; tahan DeepDoze</span>
+              </div>
+              <span class="m3-value-pill" data-i18n="btn_start">Start</span>
+            </div>
+
             <div class="m3-row m3-row--clickable" id="qa-diag">
               <div class="m3-icon-badge m3-icon-badge--error">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M20 8h-2.81c-.45-.78-1.07-1.45-1.82-1.96L17 4.41 15.59 3l-2.17 2.17C12.96 5.06 12.49 5 12 5s-.96.06-1.41.17L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z"/></svg>
@@ -133,6 +144,60 @@
                 <span class="m3-row__sub" data-i18n="qa_diag_sub">Gabungkan rekaman daemon /data/adb/caventus/realtime/ ke laporan lengkap</span>
               </div>
               <span class="m3-value-pill" data-i18n="btn_export">Export</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-header">
+            <h3 class="section-title" data-i18n="render_title">Render Mode</h3>
+            <p class="section-desc" data-i18n="render_desc">Profil throughput berkelanjutan untuk render di container Droidspaces (Remotion, HyperFrames, FFmpeg, renderer C++). Recta arsitektur: CPU mengikuti window HAL, GPU dapat lantai frekuensi, DeepDoze ditahan, logger diperlonggar, state dipulihkan persis saat berhenti.</p>
+          </div>
+          <div class="m3-group">
+            <div class="m3-row">
+              <div class="m3-icon-badge m3-icon-badge--secondary">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5h18v14H3V5zm2 2v10h14V7H5zm3 2h3v6H8V9zm5 0h3v6h-3V9z"/></svg>
+              </div>
+              <div class="m3-row__content">
+                <span class="m3-row__title" id="render-state">Render Mode: nonaktif</span>
+                <span class="m3-row__sub" id="render-detail">auto — · worker — · suhu — · freq —</span>
+              </div>
+              <span class="m3-value-pill" id="render-pill">OFF</span>
+            </div>
+
+            <div class="m3-row">
+              <div class="m3-row__content">
+                <span class="m3-row__title" data-i18n="render_auto_title">Deteksi otomatis beban render</span>
+                <span class="m3-row__sub" data-i18n="render_auto_sub">chromium/node(Remotion,HyperFrames)/ffmpeg/blender/renderer kustom di container — butuh 2 sampel berturut &ge;150% CPU</span>
+              </div>
+              <label class="m3-switch">
+                <input type="checkbox" id="cfg-RENDER_AUTO" checked />
+                <span class="m3-switch__track"><span class="m3-switch__thumb"></span></span>
+              </label>
+            </div>
+
+            <div class="m3-row m3-row--clickable" id="render-start-30">
+              <div class="m3-row__content">
+                <span class="m3-row__title" data-i18n="render_start30">Mulai Render Mode — 30 menit</span>
+                <span class="m3-row__sub" data-i18n="render_start30_sub">Untuk render pendek / tes 48 frame</span>
+              </div>
+              <span class="m3-value-pill">30m</span>
+            </div>
+
+            <div class="m3-row m3-row--clickable" id="render-start-120">
+              <div class="m3-row__content">
+                <span class="m3-row__title" data-i18n="render_start120">Mulai Render Mode — 120 menit</span>
+                <span class="m3-row__sub" data-i18n="render_start120_sub">Render panjang; keluar otomatis saat durasi habis, render selesai, atau batas keras suhu</span>
+              </div>
+              <span class="m3-value-pill">120m</span>
+            </div>
+
+            <div class="m3-row m3-row--clickable" id="render-stop">
+              <div class="m3-row__content">
+                <span class="m3-row__title" data-i18n="render_stop_title">Berhenti darurat &amp; pulihkan node</span>
+                <span class="m3-row__sub" data-i18n="render_stop_sub">Kembalikan scaling_max_freq, Mali floor/hint, uclamp sys, memory.low ke nilai sebelum Render Mode</span>
+              </div>
+              <span class="m3-value-pill m3-value-pill--error" data-i18n="btn_stop">Stop</span>
             </div>
           </div>
         </div>

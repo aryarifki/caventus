@@ -383,6 +383,17 @@ function handleMockCtl(args) {
     mockLogs.push(`[preview] Saved config (${args.length - 1} keys)`);
     return Promise.resolve({ code: 0, stdout: 'Saved config (preview)', stderr: '' });
   }
+  if (cmd === 'render-status-json') {
+    return Promise.resolve({ code: 0, stdout: JSON.stringify(mockState.render || { state: 'off' }), stderr: '' });
+  }
+  if (cmd === 'render-start') {
+    mockState.render = { state: 'active', reason: 'webui', started: Date.now() / 1000, remaining_s: 1800, zone: 'Z2', procs: 4, names: 'chromium|node', cpu_target: '1826/1663/1401', gpu: '762/510', uclamp_min: 384, batt_c: '40.1', vskin_c: '39.0', big_c: '62.0', steps: 0, charging: 0 };
+    return Promise.resolve({ code: 0, stdout: 'STARTED reason=webui minutes=30 (preview)', stderr: '' });
+  }
+  if (cmd === 'render-stop') {
+    mockState.render = { state: 'off', reason: 'webui_stop' };
+    return Promise.resolve({ code: 0, stdout: 'STOPPED reason=webui_stop (preview)', stderr: '' });
+  }
   if (cmd === 'guard-start') {
     mockState.guard.running = true;
     return Promise.resolve({ code: 0, stdout: `STARTED pid=${mockState.guard.pid}`, stderr: '' });
