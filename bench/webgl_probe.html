@@ -1,0 +1,22 @@
+<html><head><title>caventus-webgl-probe</title></head><body>
+<div id="out">pending</div>
+<script>
+// Prints the effective WebGL backend. On oriole inside the Droidspaces
+// container the expected answer is "SwiftShader" unless vendor Mali userspace
+// blobs are present in the rootfs — Chromium cannot use /dev/mali0 without them.
+try {
+  var c = document.createElement('canvas');
+  var gl = c.getContext('webgl2') || c.getContext('webgl');
+  if (!gl) {
+    document.getElementById('out').textContent = 'NO_WEBGL';
+  } else {
+    var e = gl.getExtension('WEBGL_debug_renderer_info');
+    document.getElementById('out').textContent =
+      'RENDERER=' + (e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) +
+      '|VENDOR=' + (e ? gl.getParameter(e.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR)) +
+      '|VERSION=' + gl.getParameter(gl.VERSION);
+  }
+} catch (err) {
+  document.getElementById('out').textContent = 'ERR ' + err;
+}
+</script></body></html>
