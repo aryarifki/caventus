@@ -62,7 +62,7 @@ def check_rust_binary() -> None:
     if platform.machine() in ("aarch64", "arm64"):
         res = subprocess.run([str(bin_path), "version"], capture_output=True, text=True)
         assert res.returncode == 0, f"caventus-bin version failed: {res.stderr}"
-        assert "caventus-bin 2.2.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
+        assert "caventus-bin 2.3.0" in res.stdout, f"Unexpected version: {res.stdout!r}"
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, {res.stdout.strip()})")
     else:
         print(f"PASS: rust binary ({bin_path.name}, {len(raw) // 1024} KB, aarch64 ELF verified; host={platform.machine()})")
@@ -107,8 +107,8 @@ def check_module_prop() -> str:
     missing = REQUIRED_PROP_KEYS - set(props)
     assert not missing, f"Missing module.prop keys: {missing}"
     assert props["id"] == "caventus_oriole_ram"
-    assert props["version"] == "v2.2.0"
-    assert props["versionCode"] == "220"
+    assert props["version"] == "v2.3.0"
+    assert props["versionCode"] == "230"
     assert props.get("updateJson") == "https://raw.githubusercontent.com/aryarifki/caventus/main/update.json", f"Invalid updateJson: {props.get('updateJson')!r}"
     print(f"PASS: module.prop ({props['id']} {props['version']})")
     return props["version"]
@@ -121,10 +121,10 @@ def check_update_json(version: str) -> None:
     assert chg_path.is_file(), "Missing CHANGELOG.md"
     data = json.loads(upd_path.read_text(encoding="utf-8"))
     assert data.get("version") == version, f"update.json version mismatch: {data.get('version')!r}"
-    assert data.get("versionCode") == 220, f"update.json versionCode mismatch: {data.get('versionCode')!r}"
+    assert data.get("versionCode") == 230, f"update.json versionCode mismatch: {data.get('versionCode')!r}"
     assert data.get("zipUrl") == f"https://github.com/aryarifki/caventus/releases/download/{version}/caventus-oriole-{version}.zip"
     assert data.get("changelog") == "https://raw.githubusercontent.com/aryarifki/caventus/main/CHANGELOG.md"
-    print(f"PASS: update.json & CHANGELOG.md ({version}, versionCode=220)")
+    print(f"PASS: update.json & CHANGELOG.md ({version}, versionCode={data.get('versionCode')})")
 
 
 def check_system_prop() -> None:
@@ -221,6 +221,45 @@ if validate_config_kv ZRAM_RUNTIME_RESIZE 2 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv ART_BOOT_PROPS 2 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv AUTO_BOOT_DIAG 2 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv SCHED_PROFILE invalid >/dev/null 2>&1; then exit 1; fi
+
+# Render Mode keys (schema v8)
+validate_config_kv RENDER_ENABLED 1
+validate_config_kv RENDER_AUTO 0
+validate_config_kv RENDER_DETECT_INTERVAL_SEC 15
+validate_config_kv RENDER_DETECT_HITS 2
+validate_config_kv RENDER_IDLE_SEC 90
+validate_config_kv RENDER_MAX_MIN 120
+validate_config_kv RENDER_CPU_THRESHOLD 150
+validate_config_kv RENDER_UCLAMP_MIN 384
+validate_config_kv RENDER_P6_MHZ 2802
+validate_config_kv RENDER_P4_MHZ 2253
+validate_config_kv RENDER_P0_MHZ 1803
+validate_config_kv RENDER_STEP_PCT 12
+validate_config_kv RENDER_GPU_FLOOR 510000
+validate_config_kv RENDER_GPU_MAX 762000
+validate_config_kv RENDER_WORKERS 4
+validate_config_kv RENDER_OOM_ADJ -600
+validate_config_kv RENDER_OOM_ADJ 0
+validate_config_kv RENDER_MEMLOW_MB 1024
+validate_config_kv RENDER_DIAG_INTERVAL_SEC 60
+validate_config_kv RENDER_HARD_BATT_C 43
+validate_config_kv RENDER_HARD_VSKIN_C 44
+validate_config_kv RENDER_HARD_BIG_C 85
+validate_config_kv RENDER_CGROUP_MATCH droidspaces
+validate_config_kv RENDER_BIN_EXTRA cpp-3d-styles,render_bench
+validate_config_kv RENDER_AFFINITY 4-7
+validate_config_kv RENDER_AFFINITY ""
+validate_config_kv RENDER_AFFINITY_CRITICAL 6,7
+validate_config_kv RENDER_AFFINITY_CRITICAL ""
+validate_config_kv THERMAL_FREQ_ENFORCE legacy
+validate_config_kv THERMAL_FREQ_ENFORCE scaling_max
+if validate_config_kv RENDER_ENABLED 2 >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv RENDER_P6_MHZ 9000 >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv RENDER_OOM_ADJ -2000 >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv RENDER_CGROUP_MATCH 'a;b' >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv RENDER_AFFINITY '4-7; rm' >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv RENDER_BIN_EXTRA 'x;y' >/dev/null 2>&1; then exit 1; fi
+if validate_config_kv THERMAL_FREQ_ENFORCE bogus >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv IO_READ_AHEAD_KB 2048 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv IO_NR_REQUESTS 16 >/dev/null 2>&1; then exit 1; fi
 if validate_config_kv GPU_DVFS_PERIOD_MS 5 >/dev/null 2>&1; then exit 1; fi
@@ -259,7 +298,7 @@ export CAVENTUS_GHOSTGMS_DRY_RUN=1
 mkdir -p "{sb}/proj_export"
 
 sh "{ctl}" init-defaults >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -303,7 +342,7 @@ LMKD_SWAP_FREE_LOW_PCT=10
 LMKD_SWAP_UTIL_MAX=95
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_INTERVAL_SEC=10$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_MAX_MB=15$' "{sb}/config.env"
@@ -327,7 +366,7 @@ VM_SWAPPINESS=60
 VM_WATERMARK_SCALE_FACTOR=85
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^VM_WATERMARK_SCALE_FACTOR=50$' "{sb}/config.env"
 grep -q '^DEEPDOZE_MODE=balanced$' "{sb}/config.env"
 
@@ -340,7 +379,7 @@ VM_WATERMARK_SCALE_FACTOR=95
 LMKD_THRASHING_LIMIT=45
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^DIAG_DAEMON_ENABLED=1$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=3072$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
@@ -360,7 +399,7 @@ LMKD_SWAP_FREE_LOW_PCT=30
 DEEPDOZE_MODE=gentle
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=60$' "{sb}/config.env"
 grep -q '^VM_VFS_CACHE_PRESSURE=100$' "{sb}/config.env"
 grep -q '^IO_READ_AHEAD_KB=256$' "{sb}/config.env"
@@ -376,7 +415,7 @@ LMKD_THRASHING_LIMIT=50
 LMKD_SWAP_FREE_LOW_PCT=15
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^LMKD_THRASHING_LIMIT=35$' "{sb}/config.env"
 grep -q '^LMKD_SWAP_FREE_LOW_PCT=20$' "{sb}/config.env"
 
@@ -392,7 +431,7 @@ LMKD_SWAP_FREE_LOW_PCT=18
 DEEPDOZE_MODE=aggressive
 EOF
 sh "{ctl}" migrate-config >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^VM_SWAPPINESS=75$' "{sb}/config.env"
 grep -q '^VM_VFS_CACHE_PRESSURE=95$' "{sb}/config.env"
 grep -q '^IO_READ_AHEAD_KB=128$' "{sb}/config.env"
@@ -403,7 +442,7 @@ grep -q '^DEEPDOZE_MODE=aggressive$' "{sb}/config.env"
 sh "{ctl}" init-defaults >/dev/null
 
 sh "{ctl}" save-config ZRAM_SIZE_MB=5120 ART_DEX2OAT_FILTER=speed ART_BOOT_PROPS=1 LMKD_PSI_PARTIAL_MS=40 SCHED_PROFILE=ptune SF_TUNING_MODE=ptune IO_READ_AHEAD_KB=0 >/dev/null
-grep -q '^CONFIG_SCHEMA_VERSION=7$' "{sb}/config.env"
+grep -q '^CONFIG_SCHEMA_VERSION=8$' "{sb}/config.env"
 grep -q '^ZRAM_SIZE_MB=5120$' "{sb}/config.env"
 grep -q '^SCHED_PROFILE=ptune$' "{sb}/config.env"
 grep -q '^dalvik.vm.dex2oat-filter=speed$' "{sb}/mod/system.prop"
@@ -585,10 +624,10 @@ awk -v d="$(cat "{sb}/realtime/.last_dmesg_ts" 2>/dev/null || echo 999999)" 'BEG
 sh "{ctl}" diag-daemon-status | grep -q '^running|'
 test -s "{sb}/realtime/session.meta"
 test -s "{sb}/realtime/metrics.tsv"
-head -n 1 "{sb}/realtime/metrics.tsv" | grep -q 'vskin_c.*batt_ma.*guard_caps.*flags'
-[ "$(head -n 1 "{sb}/realtime/metrics.tsv" | awk -F '\\t' '{{print NF}}')" -eq 42 ]
+head -n 1 "{sb}/realtime/metrics.tsv" | grep -q 'vskin_c.*batt_ma.*guard_caps.*render.*r_procs.*flags'
+[ "$(head -n 1 "{sb}/realtime/metrics.tsv" | awk -F '\\t' '{{print NF}}')" -eq 44 ]
 [ "$(wc -l < "{sb}/realtime/metrics.tsv" | tr -d ' ')" -ge 2 ]
-grep -vE '^(ts|#|$)' "{sb}/realtime/metrics.tsv" | head -n 1 | awk -F '\\t' '{{if (NF != 42) exit 1}}'
+grep -vE '^(ts|#|$)' "{sb}/realtime/metrics.tsv" | head -n 1 | awk -F '\\t' '{{if (NF != 44) exit 1}}'
 sh "{ctl}" diag-daemon-export > "{sb}/rt_export_out.txt"
 grep -q '^SAVED_INTERNAL=' "{sb}/rt_export_out.txt"
 grep -q '^SAVED_EXPORT=' "{sb}/rt_export_out.txt"
@@ -624,11 +663,20 @@ if echo "$_avc_res" | grep -q 'avc:  granted'; then exit 1; fi
             raise AssertionError(f"Shell unit tests failed:\nSTDOUT:{res.stdout}\nSTDERR:{res.stderr}")
 
         status_data = json.loads((sb / "status.json").read_text(encoding="utf-8"))
-        for key in ("version", "device", "ram", "zram", "vm", "thp", "sched", "cpufreq", "io", "gpu", "sf", "lmkd", "art", "watchdog_running", "diag_daemon", "guard", "ghostgms", "config"):
+        for key in ("version", "device", "ram", "zram", "vm", "thp", "sched", "cpufreq", "io", "gpu", "sf", "lmkd", "art", "watchdog_running", "diag_daemon", "guard", "ghostgms", "render", "config"):
             assert key in status_data, f"Missing key {key} in status-json"
         assert status_data["config"]["GHOSTGMS_MODE"] == "safe"
         assert status_data["config"]["ZRAM_AUTO_COMPACT"] == 1
         assert status_data["config"]["CHARGING_THERMAL_GUARD"] == 1
+        assert status_data["render"]["state"] in ("off", "active")
+        assert status_data["config"]["RENDER_ENABLED"] == 1
+        assert status_data["config"]["RENDER_AUTO"] == 1
+        assert status_data["config"]["RENDER_WORKERS"] == 4
+        assert status_data["config"]["RENDER_P6_MHZ"] == 2802
+        assert status_data["config"]["RENDER_GPU_FLOOR"] == 510000
+        assert status_data["config"]["RENDER_OOM_ADJ"] == -600
+        assert status_data["config"]["RENDER_CGROUP_MATCH"] == "droidspaces"
+        assert status_data["config"]["THERMAL_FREQ_ENFORCE"] == "legacy"
         assert "top_swap_app" in status_data["zram"]
         gg_data = json.loads((sb / "status_gg.json").read_text(encoding="utf-8"))
         assert gg_data["ghostgms"]["mode"] == "safe"
@@ -652,7 +700,7 @@ if echo "$_avc_res" | grep -q 'avc:  granted'; then exit 1; fi
         assert status_data["config"]["DEEPDOZE_SKIP_CHARGING"] == 1
         assert status_data["config"]["DISABLE_TRACING"] == 1
 
-    print("PASS: shell unit tests (zram, swapoff guard, config validator, guard FSM, 42-col diag, status-json)")
+    print("PASS: shell unit tests (zram, swapoff guard, config validator, guard FSM, 44-col diag, status-json)")
 
 
 def check_zip_artifact(version: str) -> None:
