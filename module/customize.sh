@@ -50,6 +50,7 @@ set_perm "$MODPATH/uninstall.sh" 0 0 0755
 set_perm "$MODPATH/bin/caventus-ctl.sh" 0 0 0755
 set_perm "$MODPATH/bin/caventus-diag.sh" 0 0 0755
 set_perm "$MODPATH/bin/caventus-guard.sh" 0 0 0755
+set_perm "$MODPATH/bin/caventus-render.sh" 0 0 0755
 set_perm "$MODPATH/bin/caventus-ghostgms.sh" 0 0 0755
 set_perm "$MODPATH/bin/caventus-bin" 0 0 0755
 [ -d "$MODPATH/webroot" ] && set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
@@ -69,7 +70,9 @@ ui_print "- GS101 VIRTUAL-SKIN pure-shell thermal guard (balanced)"
 ui_print "  + Coulomb-accurate DeepDoze (delta wakeup forensics, schema v7)."
 ui_print "- Built-in overlay-free GhostGMS Legacy 1.3 + dedicated logger"
 ui_print "  (/data/adb/caventus/ghostgms.log, safe/aggressive/off)."
-ui_print "- Always-on 42-col realtime logger + tmpfs status"
+ui_print "- Render Mode: sustained profile for Droidspaces renders"
+ui_print "  (HAL-window CPU, Mali floor, DeepDoze held off, exact rollback)."
+ui_print "- Always-on 44-col realtime logger + tmpfs status"
 ui_print "  (/data/adb/caventus/realtime/, 5-min sysfs guard)."
 ui_print "- 6 GB lz77eh + huge_idle writeback, VM wm=50/swap=60, LMKD 35/20%."
 ui_print "- Built-in Forensic Diagnostic Capture exports"

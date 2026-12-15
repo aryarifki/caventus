@@ -10,7 +10,9 @@ CTL_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DIAG_BIN="$CTL_DIR/caventus-diag.sh"
 [ -f "$DIAG_BIN" ] || DIAG_BIN="$MODDIR/bin/caventus-diag.sh"
 GUARD_BIN="$CTL_DIR/caventus-guard.sh"
+RENDER_BIN="$CTL_DIR/caventus-render.sh"
 [ -f "$GUARD_BIN" ] || GUARD_BIN="$MODDIR/bin/caventus-guard.sh"
+[ -f "$RENDER_BIN" ] || RENDER_BIN="$MODDIR/bin/caventus-render.sh"
 GHOSTGMS_BIN="$CTL_DIR/caventus-ghostgms.sh"
 [ -f "$GHOSTGMS_BIN" ] || GHOSTGMS_BIN="$MODDIR/bin/caventus-ghostgms.sh"
 
@@ -20,7 +22,7 @@ LOCK_FILE="${CAVENTUS_LOCK_FILE:-/data/adb/caventus/recompile.lock}"
 WATCHDOG_PID_FILE="${CAVENTUS_WATCHDOG_PID_FILE:-/data/adb/caventus/watchdog.pid}"
 
 set_defaults() {
-  CONFIG_SCHEMA_VERSION=7
+  CONFIG_SCHEMA_VERSION=8
   ZRAM_SIZE_MB=6144
   ZRAM_ALGO=lz77eh
   MMD_ZRAM_SYNC=1
@@ -72,6 +74,33 @@ set_defaults() {
   DIAG_DAEMON_MAX_MB=15
   ACTION_MODE=both
   RECOMPILE_SCOPE=all
+  # Render Mode (schema v8)
+  RENDER_ENABLED=1
+  RENDER_AUTO=1
+  RENDER_DETECT_INTERVAL_SEC=15
+  RENDER_DETECT_HITS=2
+  RENDER_IDLE_SEC=90
+  RENDER_MAX_MIN=120
+  RENDER_CPU_THRESHOLD=150
+  RENDER_UCLAMP_MIN=384
+  RENDER_P6_MHZ=2802
+  RENDER_P4_MHZ=2253
+  RENDER_P0_MHZ=1803
+  RENDER_STEP_PCT=12
+  RENDER_GPU_FLOOR=510000
+  RENDER_GPU_MAX=762000
+  RENDER_WORKERS=4
+  RENDER_OOM_ADJ=-600
+  RENDER_MEMLOW_MB=1024
+  RENDER_DIAG_INTERVAL_SEC=60
+  RENDER_HARD_BATT_C=43
+  RENDER_HARD_VSKIN_C=44
+  RENDER_HARD_BIG_C=85
+  RENDER_CGROUP_MATCH=droidspaces
+  RENDER_BIN_EXTRA=
+  RENDER_AFFINITY=
+  RENDER_AFFINITY_CRITICAL=
+  THERMAL_FREQ_ENFORCE=legacy
 }
 
 is_uint() {
@@ -156,6 +185,32 @@ validate_config_kv() {
     DIAG_DAEMON_MAX_MB)        in_range "$_v" 2 100 ;;
     ACTION_MODE)               case "$_v" in both|recompile|compact|diag) return 0 ;; *) return 1 ;; esac ;;
     RECOMPILE_SCOPE)           case "$_v" in all|third_party) return 0 ;; *) return 1 ;; esac ;;
+    RENDER_ENABLED)            case "$_v" in 0|1) return 0 ;; *) return 1 ;; esac ;;
+    RENDER_AUTO)               case "$_v" in 0|1) return 0 ;; *) return 1 ;; esac ;;
+    RENDER_DETECT_INTERVAL_SEC) in_range "$_v" 5 300 ;;
+    RENDER_DETECT_HITS)        in_range "$_v" 1 10 ;;
+    RENDER_IDLE_SEC)           in_range "$_v" 10 3600 ;;
+    RENDER_MAX_MIN)            in_range "$_v" 5 720 ;;
+    RENDER_CPU_THRESHOLD)      in_range "$_v" 50 800 ;;
+    RENDER_UCLAMP_MIN)         in_range "$_v" 0 1024 ;;
+    RENDER_P6_MHZ)             in_range "$_v" 500 2802 ;;
+    RENDER_P4_MHZ)             in_range "$_v" 400 2253 ;;
+    RENDER_P0_MHZ)             in_range "$_v" 300 1803 ;;
+    RENDER_STEP_PCT)           in_range "$_v" 1 40 ;;
+    RENDER_GPU_FLOOR)          in_range "$_v" 151000 848000 ;;
+    RENDER_GPU_MAX)            in_range "$_v" 151000 848000 ;;
+    RENDER_WORKERS)            in_range "$_v" 1 8 ;;
+    RENDER_OOM_ADJ)            case "$_v" in -1000|-900|-800|-700|-600|-500|-400|-300|-200|-100|0) return 0 ;; *) return 1 ;; esac ;;
+    RENDER_MEMLOW_MB)          in_range "$_v" 0 3072 ;;
+    RENDER_DIAG_INTERVAL_SEC)  in_range "$_v" 5 600 ;;
+    RENDER_HARD_BATT_C)        in_range "$_v" 35 55 ;;
+    RENDER_HARD_VSKIN_C)       in_range "$_v" 35 55 ;;
+    RENDER_HARD_BIG_C)         in_range "$_v" 60 95 ;;
+    RENDER_CGROUP_MATCH)       case "$_v" in ''|*[!A-Za-z0-9._/-]*) return 1 ;; *) return 0 ;; esac ;;
+    RENDER_BIN_EXTRA)          case "$_v" in *';'*|*'|'*|*'$'*|*'`'*) return 1 ;; *) return 0 ;; esac ;;
+    RENDER_AFFINITY)           case "$_v" in '') return 0 ;; esac; case "$_v" in *[!0-9,-]*) return 1 ;; *) return 0 ;; esac ;;
+    RENDER_AFFINITY_CRITICAL)  case "$_v" in *[!0-9,-]*) return 1 ;; *) return 0 ;; esac ;;
+    THERMAL_FREQ_ENFORCE)      case "$_v" in legacy|scaling_max) return 0 ;; *) return 1 ;; esac ;;
     *) return 1 ;;
   esac
 }
@@ -236,6 +291,33 @@ DIAG_DAEMON_INTERVAL_SEC=$DIAG_DAEMON_INTERVAL_SEC
 DIAG_DAEMON_MAX_MB=$DIAG_DAEMON_MAX_MB
 ACTION_MODE=$ACTION_MODE
 RECOMPILE_SCOPE=$RECOMPILE_SCOPE
+# Render Mode (schema v8)
+RENDER_ENABLED=$RENDER_ENABLED
+RENDER_AUTO=$RENDER_AUTO
+RENDER_DETECT_INTERVAL_SEC=$RENDER_DETECT_INTERVAL_SEC
+RENDER_DETECT_HITS=$RENDER_DETECT_HITS
+RENDER_IDLE_SEC=$RENDER_IDLE_SEC
+RENDER_MAX_MIN=$RENDER_MAX_MIN
+RENDER_CPU_THRESHOLD=$RENDER_CPU_THRESHOLD
+RENDER_UCLAMP_MIN=$RENDER_UCLAMP_MIN
+RENDER_P6_MHZ=$RENDER_P6_MHZ
+RENDER_P4_MHZ=$RENDER_P4_MHZ
+RENDER_P0_MHZ=$RENDER_P0_MHZ
+RENDER_STEP_PCT=$RENDER_STEP_PCT
+RENDER_GPU_FLOOR=$RENDER_GPU_FLOOR
+RENDER_GPU_MAX=$RENDER_GPU_MAX
+RENDER_WORKERS=$RENDER_WORKERS
+RENDER_OOM_ADJ=$RENDER_OOM_ADJ
+RENDER_MEMLOW_MB=$RENDER_MEMLOW_MB
+RENDER_DIAG_INTERVAL_SEC=$RENDER_DIAG_INTERVAL_SEC
+RENDER_HARD_BATT_C=$RENDER_HARD_BATT_C
+RENDER_HARD_VSKIN_C=$RENDER_HARD_VSKIN_C
+RENDER_HARD_BIG_C=$RENDER_HARD_BIG_C
+RENDER_CGROUP_MATCH=$RENDER_CGROUP_MATCH
+RENDER_BIN_EXTRA=$RENDER_BIN_EXTRA
+RENDER_AFFINITY=$RENDER_AFFINITY
+RENDER_AFFINITY_CRITICAL=$RENDER_AFFINITY_CRITICAL
+THERMAL_FREQ_ENFORCE=$THERMAL_FREQ_ENFORCE
 EOF
   mv -f "$_tmp" "$CONFIG_ENV"
 }
@@ -916,7 +998,7 @@ cmd_save_config() {
         ;;
     esac
   done
-  CONFIG_SCHEMA_VERSION=7
+  CONFIG_SCHEMA_VERSION=8
   write_config_file
   sync_system_prop
   apply_live_props
@@ -926,7 +1008,7 @@ cmd_save_config() {
 migrate_config_if_needed() {
   [ -f "$CONFIG_ENV" ] || return 0
   is_uint "$CONFIG_SCHEMA_VERSION" || CONFIG_SCHEMA_VERSION=1
-  [ "$CONFIG_SCHEMA_VERSION" -lt 7 ] || return 0
+  [ "$CONFIG_SCHEMA_VERSION" -lt 8 ] || return 0
 
   _old_ver="$CONFIG_SCHEMA_VERSION"
   if [ "$_old_ver" -lt 2 ]; then
@@ -967,11 +1049,16 @@ migrate_config_if_needed() {
     [ "$LMKD_THRASHING_LIMIT" = "50" ] && LMKD_THRASHING_LIMIT=35
     [ "$LMKD_SWAP_FREE_LOW_PCT" = "15" ] && LMKD_SWAP_FREE_LOW_PCT=20
   fi
+  # v8 adds Render Mode keys. They are written with safe defaults and do not
+  # change any v7 behaviour until a render is actually detected/started.
+  if [ "$_old_ver" -lt 8 ]; then
+    : # set_defaults already populated every RENDER_* key above
+  fi
 
-  CONFIG_SCHEMA_VERSION=7
+  CONFIG_SCHEMA_VERSION=8
   write_config_file
   sync_system_prop
-  log_msg "Migrated config.env schema v${_old_ver} -> v7 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, vm=${VM_SWAPPINESS}/${VM_WATERMARK_SCALE_FACTOR}/vfs=${VM_VFS_CACHE_PRESSURE}, ra=${IO_READ_AHEAD_KB}KB, lmkd=${LMKD_THRASHING_LIMIT}/${LMKD_SWAP_FREE_LOW_PCT}%, thermal=${THERMAL_PROFILE}, doze=${DEEPDOZE_MODE}/${DEEPDOZE_GRACE_SEC}s)."
+  log_msg "Migrated config.env schema v${_old_ver} -> v8 (zram=${ZRAM_SIZE_MB}MB/${ZRAM_ALGO}, vm=${VM_SWAPPINESS}/${VM_WATERMARK_SCALE_FACTOR}/vfs=${VM_VFS_CACHE_PRESSURE}, ra=${IO_READ_AHEAD_KB}KB, lmkd=${LMKD_THRASHING_LIMIT}/${LMKD_SWAP_FREE_LOW_PCT}%, thermal=${THERMAL_PROFILE}, doze=${DEEPDOZE_MODE}/${DEEPDOZE_GRACE_SEC}s)."
 }
 
 cmd_migrate_config() {
@@ -1228,18 +1315,27 @@ cmd_status_json() {
   printf '"diag_daemon":{"running":%s,"pid":%s,"samples":%s,"anomalies":%s,"size_kb":%s,"interval_s":%s,"last_ts":"%s","last_flags":"%s"},' \
     "$_dd_run" "$_dd_pid" "$_dd_samples" "$_dd_anom" "$_dd_sz" "$_dd_iv" \
     "$(json_escape "$_dd_ts")" "$(json_escape "$_dd_flags")"
+  printf '"render":%s,' "$(sh "$RENDER_BIN" status-json 2>/dev/null || echo '{"state":"off"}')"
   printf '"guard":{"running":%s,"pid":%s,"thermal_profile":"%s","doze_mode":"%s","screen":"%s","thermal_zone":"%s","doze_state":"%s","vskin_c":"%s","quiet_c":"%s","batt_ma":"%s","batt_pct":"%s","standby_ma_avg":"%s","standby_ma_min":"%s","standby_ma_max":"%s","doze_cycles":%s,"restricted_cnt":%s,"bg_uclamp":%s,"p6_lim_mhz":%s,"gpu_max_mhz":%s,"last_event":"%s","last_top_wake":"","last_susp_ok":0,"last_susp_fail":0},' \
     "$_gd_run" "$_gd_pid" "$(json_escape "$_gd_tp")" "$(json_escape "$_gd_dm")" "$(json_escape "$_gd_scr")" "$(json_escape "$_gd_tz")" "$(json_escape "$_gd_ds")" "$(json_escape "$_gd_vsk")" "$(json_escape "$_gd_qc")" "$(json_escape "$_gd_bma")" "$(json_escape "$_gd_bpct")" "$(json_escape "$_gd_savg")" "$(json_escape "$_gd_smin")" "$(json_escape "$_gd_smax")" "$_gd_dcyc" "$_gd_rcnt" "$_gd_bgu" "$_gd_p6l" "$_gd_gpul" "$(json_escape "$_gd_le")"
   printf '"ghostgms":{"mode":"%s","disabled_cnt":%s,"failed_cnt":%s,"total_cnt":%s,"applied_ts":"%s","last_action":"%s"},' \
     "$(json_escape "$_gg_mode")" "$_gg_dis" "$_gg_fail" "$_gg_tot" "$(json_escape "$_gg_ts")" "$(json_escape "$_gg_la")"
-  printf '"config":{"CONFIG_SCHEMA_VERSION":%s,"ZRAM_SIZE_MB":%s,"ZRAM_ALGO":"%s","MMD_ZRAM_SYNC":%s,"ZRAM_RUNTIME_RESIZE":%s,"SWAPOFF_HEADROOM_PCT":%s,"VM_SWAPPINESS":%s,"VM_VFS_CACHE_PRESSURE":%s,"VM_WATERMARK_SCALE_FACTOR":%s,"VM_DIRTY_BACKGROUND_RATIO":%s,"VM_DIRTY_RATIO":%s,"VM_PAGE_CLUSTER":%s,"VM_STAT_INTERVAL":%s,"MGLRU_ENABLED":%s,"MGLRU_MIN_TTL_MS":%s,"THP_MODE":"%s","SCHED_PROFILE":"%s","CPU_RATE_PROFILE":"%s","IO_SCHEDULER":"%s","IO_READ_AHEAD_KB":%s,"IO_NR_REQUESTS":%s,"GPU_POWER_POLICY":"%s","GPU_DVFS_PERIOD_MS":%s,"SF_TUNING_MODE":"%s","WATCHDOG_ENABLED":%s,"THERMAL_PROFILE":"%s","DEEPDOZE_MODE":"%s","DEEPDOZE_GRACE_SEC":%s,"DEEPDOZE_SKIP_CHARGING":%s,"DISABLE_TRACING":%s,"GHOSTGMS_MODE":"%s","ZRAM_AUTO_COMPACT":%s,"CHARGING_THERMAL_GUARD":%s,"ART_DEX2OAT_FILTER":"%s","ART_MADVISE_MB":%s,"ART_BOOT_PROPS":%s,"LMKD_USE_PSI":"%s","LMKD_PSI_PARTIAL_MS":%s,"LMKD_PSI_COMPLETE_MS":%s,"LMKD_THRASHING_LIMIT":%s,"LMKD_THRASHING_DECAY":%s,"LMKD_SWAP_FREE_LOW_PCT":%s,"LMKD_SWAP_UTIL_MAX":%s,"LMKD_KILL_HEAVIEST":"%s","LMKD_KILL_TIMEOUT_MS":%s,"LMKD_DOWNGRADE_PRESSURE":%s,"AUTO_BOOT_DIAG":%s,"DIAG_DAEMON_ENABLED":%s,"DIAG_DAEMON_INTERVAL_SEC":%s,"DIAG_DAEMON_MAX_MB":%s,"ACTION_MODE":"%s","RECOMPILE_SCOPE":"%s"}}\n' \
+  printf '"config":{"CONFIG_SCHEMA_VERSION":%s,"ZRAM_SIZE_MB":%s,"ZRAM_ALGO":"%s","MMD_ZRAM_SYNC":%s,"ZRAM_RUNTIME_RESIZE":%s,"SWAPOFF_HEADROOM_PCT":%s,"VM_SWAPPINESS":%s,"VM_VFS_CACHE_PRESSURE":%s,"VM_WATERMARK_SCALE_FACTOR":%s,"VM_DIRTY_BACKGROUND_RATIO":%s,"VM_DIRTY_RATIO":%s,"VM_PAGE_CLUSTER":%s,"VM_STAT_INTERVAL":%s,"MGLRU_ENABLED":%s,"MGLRU_MIN_TTL_MS":%s,"THP_MODE":"%s","SCHED_PROFILE":"%s","CPU_RATE_PROFILE":"%s","IO_SCHEDULER":"%s","IO_READ_AHEAD_KB":%s,"IO_NR_REQUESTS":%s,"GPU_POWER_POLICY":"%s","GPU_DVFS_PERIOD_MS":%s,"SF_TUNING_MODE":"%s","WATCHDOG_ENABLED":%s,"THERMAL_PROFILE":"%s","DEEPDOZE_MODE":"%s","DEEPDOZE_GRACE_SEC":%s,"DEEPDOZE_SKIP_CHARGING":%s,"DISABLE_TRACING":%s,"GHOSTGMS_MODE":"%s","ZRAM_AUTO_COMPACT":%s,"CHARGING_THERMAL_GUARD":%s,"ART_DEX2OAT_FILTER":"%s","ART_MADVISE_MB":%s,"ART_BOOT_PROPS":%s,"LMKD_USE_PSI":"%s","LMKD_PSI_PARTIAL_MS":%s,"LMKD_PSI_COMPLETE_MS":%s,"LMKD_THRASHING_LIMIT":%s,"LMKD_THRASHING_DECAY":%s,"LMKD_SWAP_FREE_LOW_PCT":%s,"LMKD_SWAP_UTIL_MAX":%s,"LMKD_KILL_HEAVIEST":"%s","LMKD_KILL_TIMEOUT_MS":%s,"LMKD_DOWNGRADE_PRESSURE":%s,"AUTO_BOOT_DIAG":%s,"DIAG_DAEMON_ENABLED":%s,"DIAG_DAEMON_INTERVAL_SEC":%s,"DIAG_DAEMON_MAX_MB":%s,"ACTION_MODE":"%s","RECOMPILE_SCOPE":"%s","RENDER_ENABLED":%s,"RENDER_AUTO":%s,"RENDER_DETECT_INTERVAL_SEC":%s,"RENDER_DETECT_HITS":%s,"RENDER_IDLE_SEC":%s,"RENDER_MAX_MIN":%s,"RENDER_CPU_THRESHOLD":%s,"RENDER_UCLAMP_MIN":%s,"RENDER_P6_MHZ":%s,"RENDER_P4_MHZ":%s,"RENDER_P0_MHZ":%s,"RENDER_STEP_PCT":%s,"RENDER_GPU_FLOOR":%s,"RENDER_GPU_MAX":%s,"RENDER_WORKERS":%s,"RENDER_OOM_ADJ":%s,"RENDER_MEMLOW_MB":%s,"RENDER_DIAG_INTERVAL_SEC":%s,"RENDER_HARD_BATT_C":%s,"RENDER_HARD_VSKIN_C":%s,"RENDER_HARD_BIG_C":%s,"RENDER_CGROUP_MATCH":"%s","RENDER_BIN_EXTRA":"%s","RENDER_AFFINITY":"%s","RENDER_AFFINITY_CRITICAL":"%s","THERMAL_FREQ_ENFORCE":"%s"}}\n' \
     "$CONFIG_SCHEMA_VERSION" "$ZRAM_SIZE_MB" "$ZRAM_ALGO" "$MMD_ZRAM_SYNC" "$ZRAM_RUNTIME_RESIZE" "$SWAPOFF_HEADROOM_PCT" \
     "$VM_SWAPPINESS" "$VM_VFS_CACHE_PRESSURE" "$VM_WATERMARK_SCALE_FACTOR" "$VM_DIRTY_BACKGROUND_RATIO" "$VM_DIRTY_RATIO" "$VM_PAGE_CLUSTER" "$VM_STAT_INTERVAL" "$MGLRU_ENABLED" "$MGLRU_MIN_TTL_MS" \
     "$THP_MODE" "$SCHED_PROFILE" "$CPU_RATE_PROFILE" "$IO_SCHEDULER" "$IO_READ_AHEAD_KB" "$IO_NR_REQUESTS" "$GPU_POWER_POLICY" "$GPU_DVFS_PERIOD_MS" "$SF_TUNING_MODE" "$WATCHDOG_ENABLED" \
     "$THERMAL_PROFILE" "$DEEPDOZE_MODE" "$DEEPDOZE_GRACE_SEC" "$DEEPDOZE_SKIP_CHARGING" "$DISABLE_TRACING" "$GHOSTGMS_MODE" "$ZRAM_AUTO_COMPACT" "$CHARGING_THERMAL_GUARD" \
     "$ART_DEX2OAT_FILTER" "$ART_MADVISE_MB" "$ART_BOOT_PROPS" \
     "$LMKD_USE_PSI" "$LMKD_PSI_PARTIAL_MS" "$LMKD_PSI_COMPLETE_MS" "$LMKD_THRASHING_LIMIT" "$LMKD_THRASHING_DECAY" "$LMKD_SWAP_FREE_LOW_PCT" "$LMKD_SWAP_UTIL_MAX" "$LMKD_KILL_HEAVIEST" "$LMKD_KILL_TIMEOUT_MS" "$LMKD_DOWNGRADE_PRESSURE" \
-    "$AUTO_BOOT_DIAG" "$DIAG_DAEMON_ENABLED" "$DIAG_DAEMON_INTERVAL_SEC" "$DIAG_DAEMON_MAX_MB" "$ACTION_MODE" "$RECOMPILE_SCOPE"
+    "$AUTO_BOOT_DIAG" "$DIAG_DAEMON_ENABLED" "$DIAG_DAEMON_INTERVAL_SEC" "$DIAG_DAEMON_MAX_MB" "$ACTION_MODE" "$RECOMPILE_SCOPE" \
+    "$RENDER_ENABLED" "$RENDER_AUTO" "$RENDER_DETECT_INTERVAL_SEC" "$RENDER_DETECT_HITS" \
+    "$RENDER_IDLE_SEC" "$RENDER_MAX_MIN" "$RENDER_CPU_THRESHOLD" "$RENDER_UCLAMP_MIN" \
+    "$RENDER_P6_MHZ" "$RENDER_P4_MHZ" "$RENDER_P0_MHZ" "$RENDER_STEP_PCT" \
+    "$RENDER_GPU_FLOOR" "$RENDER_GPU_MAX" "$RENDER_WORKERS" "$RENDER_OOM_ADJ" \
+    "$RENDER_MEMLOW_MB" "$RENDER_DIAG_INTERVAL_SEC" "$RENDER_HARD_BATT_C" \
+    "$RENDER_HARD_VSKIN_C" "$RENDER_HARD_BIG_C" "$RENDER_CGROUP_MATCH" \
+    "$RENDER_BIN_EXTRA" "$RENDER_AFFINITY" "$RENDER_AFFINITY_CRITICAL" \
+    "$THERMAL_FREQ_ENFORCE"
 }
 
 cmd_compact() {
@@ -1446,6 +1542,8 @@ case "$cmd" in
       fi
       if [ "$THERMAL_PROFILE" != "off" ] || [ "$DEEPDOZE_MODE" != "off" ]; then
         sh "$GUARD_BIN" start >/dev/null 2>&1 || true
+        # a snapshot on disk means Render Mode was active when the daemon died
+        sh "$RENDER_BIN" recover >/dev/null 2>&1 || true
       else
         sh "$GUARD_BIN" stop >/dev/null 2>&1 || true
       fi
@@ -1534,6 +1632,30 @@ case "$cmd" in
   guard-stop)
     exec sh "$GUARD_BIN" stop "$@"
     ;;
+  render-start)
+    shift
+    sh "$RENDER_BIN" start "$@"
+    ;;
+  render-stop)
+    shift
+    sh "$RENDER_BIN" stop "$@"
+    ;;
+  render-status)
+    sh "$RENDER_BIN" status
+    ;;
+  render-status-json)
+    sh "$RENDER_BIN" status-json
+    ;;
+  render-detect)
+    sh "$RENDER_BIN" detect
+    ;;
+  render-recover)
+    sh "$RENDER_BIN" recover
+    ;;
+  render-eval)
+    shift
+    sh "$RENDER_BIN" eval "$@"
+    ;;
   guard-status)
     exec sh "$GUARD_BIN" status "$@"
     ;;
@@ -1573,7 +1695,7 @@ case "$cmd" in
     exec sh "$GHOSTGMS_BIN" clean
     ;;
   help|-h|--help)
-    echo "Usage: $0 {apply|save-config KEY=VAL...|migrate-config|init-defaults|reset-defaults|status|status-json|compact|recompile [--filter=speed-profile] [--scope=all|third_party] [--reset] [--force]|logs [N]|clear-logs|diag-capture|diag-boot-snapshot|diag-list|diag-read|diag-clear|diag-daemon-start|diag-daemon-stop|diag-daemon-status|diag-daemon-export|diag-daemon-clear|guard-start|guard-stop|guard-status|doze-whitelist-list|doze-whitelist-add|doze-whitelist-remove|ghostgms-apply|ghostgms-restore|ghostgms-toggle|ghostgms-status|ghostgms-logs|ghostgms-clear-logs|ghostgms-clean|watchdog-start|watchdog-stop|help}"
+    echo "Usage: $0 {apply|save-config KEY=VAL...|migrate-config|init-defaults|reset-defaults|status|status-json|compact|recompile [--filter=speed-profile] [--scope=all|third_party] [--reset] [--force]|logs [N]|clear-logs|diag-capture|diag-boot-snapshot|diag-list|diag-read|diag-clear|diag-daemon-start|diag-daemon-stop|diag-daemon-status|diag-daemon-export|diag-daemon-clear|guard-start|guard-stop|guard-status|render-start [--minutes N] [--reason R]|render-stop|render-status|render-status-json|render-detect|render-recover|doze-whitelist-list|doze-whitelist-add|doze-whitelist-remove|ghostgms-apply|ghostgms-restore|ghostgms-toggle|ghostgms-status|ghostgms-logs|ghostgms-clear-logs|ghostgms-clean|watchdog-start|watchdog-stop|help}"
     ;;
   *)
     echo "Unknown command: $cmd" >&2

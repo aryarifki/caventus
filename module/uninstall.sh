@@ -2,6 +2,9 @@
 # Caventus cleanup script on module removal
 
 MODDIR=${0%/*}
+if [ -f "$MODDIR/bin/caventus-render.sh" ]; then
+  sh "$MODDIR/bin/caventus-render.sh" stop --reason uninstall >/dev/null 2>&1 || true
+fi
 if [ -f "$MODDIR/bin/caventus-guard.sh" ]; then
   sh "$MODDIR/bin/caventus-guard.sh" restore-and-stop >/dev/null 2>&1 || true
 fi

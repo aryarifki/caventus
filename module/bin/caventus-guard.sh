@@ -7,6 +7,7 @@ else
   MODDIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 fi
 
+RENDER_BIN="${CAVENTUS_RENDER_BIN:-$MODDIR/bin/caventus-render.sh}"
 CONFIG_ENV="${CAVENTUS_CONFIG_ENV:-/data/adb/caventus/config.env}"
 LOG_FILE="${CAVENTUS_LOG_FILE:-/data/adb/caventus/caventus.log}"
 GUARD_PID_FILE="${CAVENTUS_GUARD_PID_FILE:-/data/adb/caventus/guard.pid}"
@@ -109,6 +110,8 @@ guard_load_settings() {
   MGLRU_MIN_TTL_MS=1000
   VM_WATERMARK_SCALE_FACTOR=50
   VM_SWAPPINESS=60
+  RENDER_ENABLED=1
+  RENDER_DETECT_INTERVAL_SEC=15
 
   if [ -r "$CONFIG_ENV" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
@@ -149,6 +152,14 @@ guard_load_settings() {
         VM_SWAPPINESS=*)
           _v=${_line#*=}
           in_range "$_v" 1 200 && VM_SWAPPINESS="$_v"
+          ;;
+        RENDER_ENABLED=*)
+          _v=${_line#*=}
+          case "$_v" in 0|1) RENDER_ENABLED="$_v" ;; esac
+          ;;
+        RENDER_DETECT_INTERVAL_SEC=*)
+          _v=${_line#*=}
+          in_range "$_v" 5 300 && RENDER_DETECT_INTERVAL_SEC="$_v"
           ;;
       esac
     done < "$CONFIG_ENV"
@@ -570,6 +581,7 @@ decide_thermal_zone() {
 apply_zone_caps() {
   _prof="${1:-balanced}"
   _zone="${2:-Z0}"
+  _skip_gpu="${3:-0}"
 
   _ta=1024; _fg=1024; _bg=512; _sbg=512; _d2o=615
   _p0=1401000; _p4=1836000; _p6=2507000; _gpu=848000
@@ -610,7 +622,12 @@ apply_zone_caps() {
   write_node /sys/devices/system/cpu/cpufreq/policy0/sched_pixel/limit_frequency "$_p0" || true
   write_node /sys/devices/system/cpu/cpufreq/policy4/sched_pixel/limit_frequency "$_p4" || true
   write_node /sys/devices/system/cpu/cpufreq/policy6/sched_pixel/limit_frequency "$_p6" || true
-  write_node /sys/devices/platform/1c500000.mali/scaling_max_freq "$_gpu" || true
+  if [ "$_skip_gpu" != "1" ]; then
+    write_node /sys/devices/platform/1c500000.mali/scaling_max_freq "$_gpu" || true
+  else
+    _gpu=$(read_first_line /sys/devices/platform/1c500000.mali/scaling_max_freq)
+    is_uint "$_gpu" || _gpu=848000
+  fi
 
   CUR_BG_UCLAMP="$_bg"
   CUR_P6_LIM_MHZ=$(( _p6 / 1000 ))
@@ -1005,6 +1022,12 @@ cmd_loop() {
   init_tmpfs_status_link
   ensure_whitelist
 
+  # Crash-safe recovery: a render snapshot on disk means Render Mode was active
+  # when the daemon died. Restore it before touching any zone caps.
+  if [ -x "$RENDER_BIN" ] || [ -f "$RENDER_BIN" ]; then
+    sh "$RENDER_BIN" recover >/dev/null 2>&1 || true
+  fi
+
   # Crash-safe recovery if previous boot/daemon left DeepDoze state dirty
   if [ -f "$DOZE_STATE_DIR/touched.pkgs" ]; then
     doze_exit "$DEEPDOZE_MODE"
@@ -1019,6 +1042,8 @@ cmd_loop() {
 
   _cur_zone="Z0"
   [ "$THERMAL_PROFILE" = "off" ] && _cur_zone="OFF"
+  _render_active=0
+  _last_render_ep=0
   _doze_state="ACTIVE"
   _screen_off_since=0
   _doze_entered_epoch=0
@@ -1050,7 +1075,10 @@ cmd_loop() {
   apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone"
 
   cleanup_guard() {
-    if [ "$_doze_state" = "DEEP" ] || [ -f "$DOZE_STATE_DIR/touched.pkgs" ]; then
+    if [ -f "$RENDER_BIN" ] && sh "$RENDER_BIN" status 2>/dev/null | grep -q '^STATE=active'; then
+    sh "$RENDER_BIN" stop --reason guard_stop >/dev/null 2>&1 || true
+  fi
+  if [ "$_doze_state" = "DEEP" ] || [ -f "$DOZE_STATE_DIR/touched.pkgs" ]; then
       doze_exit "$DEEPDOZE_MODE"
     fi
     apply_zone_caps "off" "OFF"
@@ -1150,8 +1178,45 @@ cmd_loop() {
     _bma=$(read_batt_ma)
     _bpct=$(read_batt_pct)
 
+    # ---- Render Mode (single implementation lives in caventus-bin render) ----
+    if [ "${RENDER_ENABLED:-1}" = "1" ] && [ -f "$RENDER_BIN" ]; then
+      _r_iv=${RENDER_DETECT_INTERVAL_SEC:-15}
+      is_uint "$_r_iv" || _r_iv=15
+      [ "$_render_active" = "1" ] && _r_iv=5
+      if [ $((_now_epoch - _last_render_ep)) -ge "$_r_iv" ]; then
+        _last_render_ep=$_now_epoch
+        _r_was=$_render_active
+        _r_out=$(sh "$RENDER_BIN" eval --zone "$_cur_zone" --batt "$_batc" --vskin "$_vsk" --big "$_big" \
+                 --charging "$_chg" --screen "$_raw_scr" 2>/dev/null | tail -1)
+        case "$_r_out" in
+          ACTIVE=1) _render_active=1 ;;
+          *) _render_active=0 ;;
+        esac
+        if [ "$_render_active" = "1" ]; then
+          _last_evt="render_active_${_cur_zone}"
+        elif [ "$_r_was" = "1" ]; then
+          # hand the Mali cap back to the zone policy immediately
+          apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone" "$_render_active"
+        fi
+      fi
+    fi
+
     # Smart DeepDoze FSM
-    if [ "$_raw_scr" = "off" ]; then
+    if [ "$_render_active" = "1" ]; then
+      # a render must survive screen-off: never enter DeepDoze / SOFF caps while armed
+      if [ "$_doze_state" != "ACTIVE" ]; then
+        _fdc_reason="render"
+        if [ -f "$RENDER_BIN" ] && sh "$RENDER_BIN" status 2>/dev/null | grep -q '^STATE=active'; then
+    sh "$RENDER_BIN" stop --reason guard_stop >/dev/null 2>&1 || true
+  fi
+  if [ "$_doze_state" = "DEEP" ] || [ -f "$DOZE_STATE_DIR/touched.pkgs" ]; then
+          doze_exit "$DEEPDOZE_MODE"
+        fi
+        _doze_state="ACTIVE"
+        _screen_off_since=0
+        rt_event "[doze_exit] reason=render_armed zone=${_cur_zone}"
+      fi
+    elif [ "$_raw_scr" = "off" ]; then
       if [ "$_doze_state" = "ACTIVE" ]; then
         if [ "$DEEPDOZE_MODE" != "off" ] && { [ "$DEEPDOZE_SKIP_CHARGING" != "1" ] || [ "$_chg" = "0" ]; }; then
           if [ "$_screen_off_since" -eq 0 ]; then
@@ -1267,7 +1332,7 @@ cmd_loop() {
         _cur_zone="$_next_zone"
         _big_hot_streak=0
         _cool_streak=0
-        apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone"
+        apply_zone_caps "$THERMAL_PROFILE" "$_cur_zone" "$_render_active"
         _last_evt="tz_${_prev_zone}_${_cur_zone}_v${_vsk}"
         rt_event "[thermal_zone] ${_prev_zone}->${_cur_zone} profile=${THERMAL_PROFILE} vskin=${_vsk}C quiet=${_qc}C big=${_big}C batt=${_batc}C bg=${CUR_BG_UCLAMP} p6_lim=${CUR_P6_LIM_MHZ}MHz gpu_max=${CUR_GPU_MAX_MHZ}MHz"
       fi
@@ -1296,6 +1361,9 @@ cmd_loop() {
     fi
   done
 
+  if [ -f "$RENDER_BIN" ] && sh "$RENDER_BIN" status 2>/dev/null | grep -q '^STATE=active'; then
+    sh "$RENDER_BIN" stop --reason guard_stop >/dev/null 2>&1 || true
+  fi
   if [ "$_doze_state" = "DEEP" ] || [ -f "$DOZE_STATE_DIR/touched.pkgs" ]; then
     doze_exit "$DEEPDOZE_MODE"
   fi

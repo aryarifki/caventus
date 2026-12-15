@@ -1088,6 +1088,12 @@ rt_load_settings() {
   if [ "${CAVENTUS_RT_TEST_FAST:-0}" = "1" ]; then
     RT_INTERVAL=1
   fi
+  # Render Mode defers the forensic logger so it does not steal CPU/I/O from a
+  # render. The defer value is read per loop iteration, so it lifts the moment
+  # Render Mode exits.
+  RT_INTERVAL_RENDER=""
+  _rv=$(grep -m1 '^RENDER_DIAG_INTERVAL_SEC=' "$CONFIG_ENV" 2>/dev/null | cut -d= -f2 || true)
+  in_range "$_rv" 5 600 && RT_INTERVAL_RENDER="$_rv"
 }
 
 rt_is_running() {
@@ -1106,7 +1112,7 @@ rt_is_running() {
 }
 
 rt_metrics_header() {
-  printf 'ts\tuptime_s\tmem_avail_mb\tmem_free_mb\tcached_mb\tanon_mb\tswap_used_mb\tswap_total_mb\tzram_orig_mb\tzram_compr_mb\tzram_mem_mb\tbd_count\td_pswpin\td_pswpout\td_pgmajfault\td_pgsteal_direct\td_allocstall\td_oom\tpsi_cpu10\tpsi_io10\tpsi_mem10\tpsi_mem_full10\tbig_c\tmid_c\tbatt_c\tcool0\tcool1\tcool2\tp0_mhz\tp4_mhz\tp6_mhz\tquiet_c\tvskin_c\tcool_gpu\tgpu_mhz\tbatt_ma\tbatt_pct\tscreen\ttzone\tdoze\tguard_caps\tflags\n'
+  printf 'ts\tuptime_s\tmem_avail_mb\tmem_free_mb\tcached_mb\tanon_mb\tswap_used_mb\tswap_total_mb\tzram_orig_mb\tzram_compr_mb\tzram_mem_mb\tbd_count\td_pswpin\td_pswpout\td_pgmajfault\td_pgsteal_direct\td_allocstall\td_oom\tpsi_cpu10\tpsi_io10\tpsi_mem10\tpsi_mem_full10\tbig_c\tmid_c\tbatt_c\tcool0\tcool1\tcool2\tp0_mhz\tp4_mhz\tp6_mhz\tquiet_c\tvskin_c\tcool_gpu\tgpu_mhz\tbatt_ma\tbatt_pct\tscreen\ttzone\tdoze\tguard_caps\trender\tr_procs\tflags\n'
 }
 
 rt_file_bytes() {
@@ -1689,13 +1695,21 @@ cmd_daemon_loop() {
       }')
 
     [ ! -s "$RT_METRICS" ] && rt_metrics_header > "$RT_METRICS"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    _render_st="off"
+    _render_pr=0
+    _rsf="${CAVENTUS_RENDER_STATUS_FILE:-/data/adb/caventus/render.status}"
+    if [ -r "$_rsf" ]; then
+      grep -q '^STATE=active' "$_rsf" 2>/dev/null && _render_st="active"
+      _rp=$(grep -m1 '^PROCS=' "$_rsf" 2>/dev/null | cut -d= -f2 || true)
+      is_uint "$_rp" && _render_pr="$_rp"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$_now_ts" "$_up_s" "$_ma_mb" "$_mf_mb" "$_ca_mb" "$_an_mb" "$_su_mb" "$_st_mb" \
       "$_zorig_mb" "$_zcomp_mb" "$_zmem_mb" "$_bd_cnt" \
       "$_d_pin" "$_d_pout" "$_d_maj" "$_d_sd" "$_d_ast" "$_d_oom" \
       "$_p_cpu" "$_p_io" "$_p_mem" "$_p_mem_f" \
       "$_big_c" "$_mid_c" "$_bat_c" "$_c0" "$_c1" "$_c2" "$_m0" "$_m4" "$_m6" \
-      "$_quiet_c" "$_vskin_c" "$_cgpu" "$_mgpu" "$_bma" "$_bpct" "$_scr" "$_tzone" "$_doze" "$_gcaps" "$_flags" >> "$RT_METRICS"
+      "$_quiet_c" "$_vskin_c" "$_cgpu" "$_mgpu" "$_bma" "$_bpct" "$_scr" "$_tzone" "$_doze" "$_gcaps" "$_render_st" "$_render_pr" "$_flags" >> "$RT_METRICS"
 
     _samples=$((_samples + 1))
 
@@ -1765,6 +1779,12 @@ cmd_daemon_loop() {
     fi
 
     _sleep_iv="$RT_INTERVAL"
+    # Render Mode: back off so the render keeps the cores; still logs entry/exit
+    _render_status_file="${CAVENTUS_RENDER_STATUS_FILE:-/data/adb/caventus/render.status}"
+    if [ -n "${RT_INTERVAL_RENDER:-}" ] && [ -r "$_render_status_file" ] && \
+       grep -q '^STATE=active' "$_render_status_file" 2>/dev/null; then
+      _sleep_iv="$RT_INTERVAL_RENDER"
+    fi
     if [ "$_in_deep" -eq 1 ]; then
       if [ "$_doze" = "DEEP" ]; then
         _sleep_iv=60
